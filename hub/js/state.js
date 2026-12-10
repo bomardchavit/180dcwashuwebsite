@@ -72,5 +72,5 @@ export function useData(load, deps = []) {
 }
 
 export function useTitle(title) {
-  useEffect(() => { document.title = title ? `${title} · 180 DC Exec Hub` : "180 DC Exec Hub"; }, [title]);
+  useEffect(() => { document.title = title ? `${title} · 180 DC Hub` : "180 DC Hub"; }, [title]);
 }

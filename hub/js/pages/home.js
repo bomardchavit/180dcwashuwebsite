@@ -1,4 +1,4 @@
-// Home: what needs attention this week.
+// Home: what needs attention this week. Board accounts get the board view; members get their own page.
 import { html } from "../../vendor/preact-htm.module.js";
 import * as api from "../api.js";
 import { useApp, useData, useTitle } from "../state.js";
@@ -6,7 +6,7 @@ import { Loading, Banner, Avatar, Health, Empty } from "../ui.js";
 import { Icon } from "../icons.js";
 import { Sparkline } from "../charts.js";
 import { CHECKIN_STAGES, STAGE_LABEL } from "../domain.js";
-import { todayISO, weekStart, addDays, relDue, fmtLong, fmtTs, fmtShort, daysBetween, firstName, pct, tsDayISO, TZ } from "../util.js";
+import { todayISO, weekStart, addDays, relDue, fmtLong, fmtTs, fmtShort, fmtTime, daysBetween, firstName, pct, tsDayISO, TZ } from "../util.js";
 
 function greeting() {
   const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", hourCycle: "h23" }).format(new Date()));
@@ -14,6 +14,17 @@ function greeting() {
 }
 
 export function HomePage() {
+  const ctx = useApp();
+  return ctx.isMember ? html`<${MemberHome} />` : html`<${BoardHome} />`;
+}
+
+function Head() {
+  const ctx = useApp();
+  const today = todayISO();
+  return html`<div class="page-head"><div><h1>${greeting()}, ${firstName(ctx.me.full_name)}</h1><p>${fmtLong(today)}${ctx.term ? ` · ${ctx.term.name}` : ""}</p></div></div>`;
+}
+
+function BoardHome() {
   const ctx = useApp();
   useTitle("Home");
   const today = todayISO();
@@ -138,6 +149,91 @@ export function HomePage() {
             </li>`;
           })}</ul>` : html`<p class="small muted">${data.projects.length ? `${data.projects.length} client${data.projects.length === 1 ? "" : "s"} in the pipeline, none signed yet.` : "No projects this term yet."}</p>`}
         </div></section>
+      </div>
+    </div>
+  </div>`;
+}
+
+// Members and new members: their attendance, what's coming up, their project and who to ask.
+function MemberHome() {
+  const ctx = useApp();
+  const head = html`<${Head} />`;
+  useTitle("Home");
+  const today = todayISO();
+  const { data, error, reload } = useData(async () => {
+    const [att, projects, timeline] = await Promise.all([
+      api.myAttendance(),
+      api.myProjects(),
+      ctx.term ? api.timeline(ctx.term.id) : [],
+    ]);
+    return { att, projects, timeline };
+  }, [ctx.term && ctx.term.id]);
+
+  if (error && !data) return html`${head}<${Banner} tone="bad">Couldn't load your page. <button class="btn btn--sm btn--ghost" type="button" onClick=${reload}>Try again</button><//>`;
+  if (!data) return html`${head}<${Loading} label="Loading your page" />`;
+
+  const { att } = data;
+  const upcoming = data.timeline.filter((r) => r.day >= today).slice(0, 6);
+  const starter = data.timeline.filter((r) => r.audience === "new_members");
+  const current = data.projects.filter((p) => ctx.term && p.term_id === ctx.term.id);
+  const earlier = data.projects.filter((p) => !current.includes(p));
+  const board = ctx.people.filter((p) => p.active && (p.access === "admin" || p.access === "exec"));
+
+  const line = (r) => html`<li key=${r.item_type + r.id} class="row" style="flex-wrap:nowrap;align-items:flex-start">
+    <${Icon} name=${r.item_type === "event" ? "calendar" : "flag"} size=${18} />
+    <div style="min-width:0"><strong class="small">${r.title}</strong>
+      <div class="xs muted">${fmtShort(r.day)}${r.item_type === "event" ? `, ${fmtTime(r.starts_at)}${r.location ? ` · ${r.location}` : ""}` : ` · ${r.kind}`}${r.item_type === "event" && r.counts ? " · attendance counts" : ""}</div></div>
+  </li>`;
+
+  return html`<div>
+    ${head}
+    ${att && att.at_risk ? html`<div style="margin-bottom:16px"><${Banner} tone="warn">
+      You've reached the attendance limit this term (${att.unexcused} unexcused${att.excused > att.excused_allowed ? `, ${att.excused} excused of ${att.excused_allowed}` : ""}). If something's going on, reach out to the board.<//></div>` : null}
+
+    ${att ? html`<div class="grid grid--3" style="margin-bottom:16px">
+      <div class="card stat"><div class="stat__label">GBMs attended</div>
+        <div class="stat__value num">${att.present}<span class="muted" style="font-size:1rem;font-weight:600"> / ${att.required}</span></div>
+        <div class="stat__sub">${att.required ? `${pct(att.present, att.required)}% this term` : "Nothing has counted yet this term"}</div></div>
+      <div class="card stat"><div class="stat__label">Excused absences</div>
+        <div class="stat__value num">${att.excused}<span class="muted" style="font-size:1rem;font-weight:600"> of ${att.excused_allowed}</span></div>
+        <div class="stat__sub" style=${att.excused > att.excused_allowed ? "color:var(--bad);font-weight:650" : ""}>${att.excused > att.excused_allowed ? "Over the limit" : `${att.excused_allowed - att.excused} left this term`}</div></div>
+      <div class="card stat"><div class="stat__label">Unexcused absences</div>
+        <div class="stat__value num" style=${att.unexcused ? "color:var(--bad)" : ""}>${att.unexcused}</div>
+        <div class="stat__sub">${att.unexcused ? "Tell an exec before a GBM you'll miss" : "None so far"}</div></div>
+    </div>` : html`<div style="margin-bottom:16px"><${Banner} tone="info">Your attendance shows here once you're on this term's roster.<//></div>`}
+
+    <div class="grid grid--home">
+      <div class="stack">
+        ${ctx.isNewMember && starter.length ? html`<section class="card" aria-labelledby="h-start"><div class="card__head"><h2 id="h-start">Getting started</h2></div><div class="card__body">
+          <p class="small muted" style="margin:0 0 12px">Welcome to 180DC! These are just for new members this semester.</p>
+          <ul style="list-style:none;margin:0;padding:0;display:grid;gap:12px">${starter.map((r) => html`<li key=${r.item_type + r.id} class="row" style="flex-wrap:nowrap;align-items:flex-start">
+            <span style=${"color:" + (r.day < today ? "var(--good)" : "var(--muted)")}><${Icon} name=${r.day < today ? "check" : r.item_type === "event" ? "calendar" : "flag"} size=${18} /></span>
+            <div style="min-width:0"><strong class="small" style=${r.day < today ? "color:var(--muted)" : ""}>${r.title}</strong><div class="xs muted">${fmtShort(r.day)}${r.item_type === "event" ? `, ${fmtTime(r.starts_at)}` : ""}</div></div>
+          </li>`)}</ul></div></section>` : null}
+
+        <section class="card" aria-labelledby="h-proj"><div class="card__head"><h2 id="h-proj">${current.length > 1 ? "Your projects" : "Your project"}</h2></div><div class="card__body">
+          ${current.length ? current.map((p) => html`<div key=${p.id} style="margin-bottom:14px">
+            <div class="row" style="justify-content:space-between"><strong>${p.client_name}</strong><span class="pill">${STAGE_LABEL[p.stage]}</span></div>
+            ${p.client_type ? html`<div class="xs muted" style="text-transform:capitalize">${p.client_type}</div>` : null}
+            ${p.summary ? html`<p class="small" style="margin:8px 0 0;white-space:pre-wrap">${p.summary}</p>` : null}
+            <dl class="kv" style="margin-top:12px">
+              <dt>Project lead</dt><dd>${p.pl_name ? html`${p.pl_name}${p.pl_email ? html` · <a href=${"mailto:" + p.pl_email}>${p.pl_email}</a>` : null}` : "Not set yet"}</dd>
+              <dt>Team</dt><dd>${p.team && p.team.length ? p.team.join(", ") : "Not set yet"}</dd>
+            </dl>
+          </div>`) : html`<p class="small muted" style="margin:0">You're not on a project team this term yet. Teams go out after the project preference form; they'll show here.</p>`}
+          ${earlier.length ? html`<p class="xs muted" style="margin:${current.length ? "0" : "12px 0 0"}">Earlier: ${earlier.map((p) => p.client_name).join(", ")}</p>` : null}
+        </div></section>
+      </div>
+
+      <div class="stack">
+        <section class="card" aria-labelledby="h-next"><div class="card__head"><h2 id="h-next">Coming up</h2><a href="#/timeline">Full timeline</a></div><div class="card__body">
+          ${upcoming.length ? html`<ul style="list-style:none;margin:0;padding:0;display:grid;gap:12px">${upcoming.map(line)}</ul>` : html`<p class="small muted" style="margin:0">Nothing scheduled yet.</p>`}
+        </div></section>
+        ${board.length ? html`<section class="card" aria-labelledby="h-board"><div class="card__head"><h2 id="h-board">Your exec board</h2></div><div class="card__body">
+          <ul style="list-style:none;margin:0;padding:0;display:grid;gap:10px">${board.map((p) => html`<li key=${p.id} class="row" style="flex-wrap:nowrap">
+            <${Avatar} name=${p.full_name} size="sm" />
+            <div style="min-width:0"><strong class="small">${p.full_name}</strong><div class="xs muted">${p.role_title || "Exec"}${p.email ? html` · <a href=${"mailto:" + p.email}>${p.email}</a>` : null}</div></div>
+          </li>`)}</ul></div></section>` : null}
       </div>
     </div>
   </div>`;

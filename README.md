@@ -33,8 +33,9 @@ Then open http://localhost:8000. Pages link to each other with relative paths, s
 
 The site is hosted on **Vercel** at **https://180dcwashu.com**, connected to this GitHub repository: pushing to `main` updates the live site within a minute or two, and every other branch gets its own preview link. There is no build step.
 
-- `vercel.json` sets headers for the Exec Hub (no caching of stale code, no search indexing) and the daily keep-alive cron.
+- `vercel.json` sets headers for the 180 DC Hub (no caching of stale code, no search indexing) and the daily keep-alive cron.
 - `.vercelignore` keeps the database, tests and tooling out of the deployed site.
+- **Hub changes that touch the database go out in this order**: apply new files in `supabase/migrations/` to the Supabase project first (`npx supabase@2 db push`), then redeploy the sign-in link function if it changed (`npx supabase@2 functions deploy hub-admin --no-verify-jwt`), and only then push to `main`. The new page code expects the new database, so the other way round breaks the live hub until the migration runs.
 - The `CNAME` file is left over from GitHub Pages; the domain's DNS points at Vercel.
 
 ## Editing content
@@ -51,28 +52,34 @@ The site is hosted on **Vercel** at **https://180dcwashu.com**, connected to thi
 
 A static site has no form backend, so the Services page form opens the visitor's email app with their message filled in. It is addressed to `washu@180dc.org`; change the form's `data-mailto` attribute to route it elsewhere, or point the form at a form service such as Formspree if you prefer.
 
-## Exec Hub (`/hub/`)
+## 180 DC Hub (`/hub/`)
 
-A private web app for the exec board and project leads at **https://180dcwashu.com/hub/**, with three parts:
+A private web app for 180DC members, project leads and the exec board at **https://180dcwashu.com/hub/**. The board uses three parts:
 
 - **Projects**: one card per client with the team, project lead, SOW status, weekly check-ins, midterm and final rubric scores, and the final deck. A project can't be closed until its deck is uploaded or linked.
 - **Tasks**: the semester plan, week by week, as tasks with owners and due dates (week, owner and board views).
 - **Turnout**: GBM attendance per member, excused absences used out of 2, the turnout trend against last term, and a CSV export for WUGO. Members check themselves in at **/hub/checkin/** with the code shown on screen.
 
+Everyone also gets a **Timeline**: the term's GBMs, events and key dates, filtered by account type. Each event has a "Who sees it on the timeline" setting (Everyone, the default, New members or Project leads). Each task has "Show on the timeline": No (the default, board only) or Yes for everyone, new members or PLs; a task needs a due date to show. Members see their own attendance and their project on Home.
+
 ### How it's built
 
 - `hub/`: the app itself, plain JavaScript modules with Preact and htm vendored in `hub/vendor/` (no build step).
 - **Supabase** (Postgres, sign-in and file storage) holds the data. `supabase/migrations/` is the whole database: tables, row-level security, and the rules (for example, check-in codes and the deck-before-close rule are enforced in the database, not just the page). `hub/js/config.js` has the project's URL and publishable key, which are safe to publish because row-level security protects the data.
-- `supabase/functions/hub-admin/` makes and redeems sign-in links.
+- `supabase/functions/hub-admin/` makes (one at a time or in bulk) and redeems sign-in links.
 - `api/hub-keepalive.js` (Vercel cron, daily) and `.github/workflows/hub-keepalive.yml` (every 3 days, backup) ping the database so the free plan never pauses it.
 
 ### Access
 
 - **President (admin)**: everything, including People → Hub access, Settings and terms, and deleting projects.
 - **Exec**: projects, tasks, turnout and the member roster; can't manage access or settings, or delete projects.
-- **Project lead**: sees only the projects they lead, where they post weekly check-ins, update the SOW status and upload the deck. Tasks are read only, and Turnout and People are hidden.
+- **Project lead**: sees only the projects they lead, where they post weekly check-ins, update the SOW status and upload the deck. Tasks are read only, and Turnout and People are hidden. Sees the timeline with PL items.
+- **Member**: Home (their GBM attendance and excused absences, their project with its PL and teammates' names, and the board's contacts) and the Timeline. Can't see the task board, the roster, anyone else's attendance, other projects or check-in codes.
+- **New member**: the same as a member, plus new-member items (welcome, training, socials) on the timeline and a Getting started card on Home.
 
-To add someone: People → Hub access → Add person, then **Sign-in link**, and send the link to them yourself. Each link works once and lasts 7 days; on first use they set a password. A new link cancels the old one, so it's also how to reset a forgotten password. When someone leaves the board, edit them and untick **Active**: they lose access right away.
+To add a board member or PL: People → Hub access → Add person, then **Sign-in link**, and send the link to them yourself. Each link works once and lasts 7 days; on first use they set a password. A new link cancels the old one, so it's also how to reset a forgotten password. When someone leaves the board, edit them and untick **Active**: they lose access right away.
+
+To give members accounts: People → Member roster → **Give hub accounts**, pick New member or Member and who gets one, then **Make links**. You get a CSV (name, first name, email, link) to send with a mail merge, or copy each person's message. Member accounts follow the roster: changing a member's name or email there updates their account (after an email change they keep signing in with the old email until you send them a new sign-in link), and setting them inactive or alumni turns it off (setting them active again turns it back on). When you give accounts, existing member accounts stay as they are (change a type, or switch one off, under Hub access) and board accounts keep their access; a former board member whose account is off gets a member account in its place if you tick them. When new members finish their first semester, use **Make new members full members** under People → Hub access → Member accounts.
 
 ### Run it locally
 

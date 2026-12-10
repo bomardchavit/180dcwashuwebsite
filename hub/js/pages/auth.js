@@ -6,13 +6,13 @@ import { Banner, friendlyError, toast } from "../ui.js";
 import { isEmail } from "../util.js";
 
 function AuthFrame({ children }) {
-  useEffect(() => { document.title = "Exec Hub · 180 DC WashU"; }, []);
+  useEffect(() => { document.title = "Hub · 180 DC WashU"; }, []);
   return html`<div class="auth">
     <div class="auth__brand">
       <a class="logo" href="/"><img src="/assets/images/logo-globe.webp" alt="" width="28" height="29" /><span>180 DC <small>WashU</small></span></a>
       <div>
-        <h1>The Exec Hub</h1>
-        <p>Projects, the semester task board and GBM turnout for the 180 Degrees Consulting WashU board.</p>
+        <h1>The 180 DC Hub</h1>
+        <p>The semester timeline, attendance and projects for 180 Degrees Consulting WashU members, project leads and the board.</p>
       </div>
     </div>
     <div class="auth__panel"><div class="auth__card">${children}</div></div>
@@ -44,7 +44,7 @@ export function SignIn({ notice, onSignedIn }) {
 
   return html`<${AuthFrame}>
     <h2>Sign in</h2>
-    <p class="lede">For the exec board and project leads.</p>
+    <p class="lede">For 180DC members, project leads and the board.</p>
     ${notice ? html`<div style="margin-bottom:16px"><${Banner} tone="warn">${notice}<//></div>` : null}
     <form onSubmit=${submit} novalidate>
       <div class="field">
@@ -64,7 +64,7 @@ export function SignIn({ notice, onSignedIn }) {
 
 export function InviteWelcome({ onContinue }) {
   return html`<${AuthFrame}>
-    <h2>Welcome to the Exec Hub</h2>
+    <h2>Welcome to the 180 DC Hub</h2>
     <p class="lede">You've been invited by the 180DC president. Continue to sign in and set your password.</p>
     <div style="margin-top:20px"><button class="btn btn--dark btn--block" type="button" onClick=${onContinue}>Continue</button></div>
     <p class="auth__note">Your link works once. If you didn't expect it, close this page.</p>

@@ -1,4 +1,4 @@
-/* 180DC WashU Exec Hub: styles.
+/* 180DC WashU Hub: styles.
    Brand tokens match assets/css/site.css; the hub adds app-scale type and status colours. */
 
 :root {
@@ -334,6 +334,16 @@ table.table { width: 100%; border-collapse: collapse; font-size: var(--t-sm); }
 .modal h2 { font-size: var(--t-lg); font-weight: 750; margin-bottom: 6px; }
 
 /* ---------- Tasks ---------- */
+.tl-date { display: grid; justify-items: center; width: 46px; line-height: 1.15; }
+.tl-date span { font-size: var(--t-xs); color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.tl-date strong { font-size: var(--t-sm); white-space: nowrap; }
+.tl-meta svg { display: inline-block; vertical-align: -2px; margin-right: 4px; }
+.tl-side { flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 560px) {
+  .tl-item { grid-template-columns: auto minmax(0, 1fr); }
+  .tl-item .tl-side { grid-column: 2; justify-content: flex-start; }
+  .tl-item .tl-side:empty { display: none; }
+}
 .week { margin-bottom: 22px; }
 .week__head { display: flex; align-items: baseline; gap: 10px; margin: 0 4px 8px; }
 .week__head h3 { font-size: var(--t-md); font-weight: 700; }

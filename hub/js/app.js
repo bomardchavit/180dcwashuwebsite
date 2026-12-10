@@ -1,4 +1,4 @@
-// Exec Hub entry: sign-in flow, app shell and routes.
+// 180 DC Hub entry: sign-in flow, app shell and routes.
 import { html, render, useEffect, useState, useMemo, useCallback, useErrorBoundary, useRef } from "../vendor/preact-htm.module.js";
 import * as api from "./api.js";
 import { Ctx, useApp, useRoute, navigate } from "./state.js";
@@ -12,6 +12,7 @@ import { TasksPage } from "./pages/tasks.js";
 import { ProjectsPage, ProjectPage } from "./pages/projects.js";
 import { TurnoutPage, EventPage } from "./pages/turnout.js";
 import { PeoplePage } from "./pages/people.js";
+import { TimelinePage } from "./pages/timeline.js";
 import { AccountPage } from "./pages/account.js";
 
 // The code leaves the address bar right away; it waits in this tab's session storage until the person
@@ -76,7 +77,7 @@ function App() {
   }, []);
 
   const refreshCounts = useCallback(async () => {
-    if (!boot || !boot.term) return;
+    if (!boot || !boot.term || !["admin", "exec", "pl"].includes(boot.me.access)) return;
     try {
       const tasks = await api.listTasks(boot.term.id);
       const today = todayISO();
@@ -101,6 +102,10 @@ function App() {
       peopleById,
       isExec: access === "admin" || access === "exec",
       isAdmin: access === "admin",
+      isPL: access === "pl",
+      isStaff: access === "admin" || access === "exec" || access === "pl",
+      isMember: access === "member" || access === "new_member",
+      isNewMember: access === "new_member",
       reloadBoot,
       refreshCounts,
       overdue,
@@ -147,9 +152,12 @@ function App() {
 function navFor(ctx) {
   const items = [
     { href: "/", label: "Home", icon: "home" },
-    { href: "/tasks", label: "Tasks", icon: "tasks", count: ctx.overdue },
-    { href: "/projects", label: "Projects", icon: "projects" },
+    { href: "/timeline", label: "Timeline", icon: "calendar" },
   ];
+  if (ctx.isStaff) {
+    items.push({ href: "/tasks", label: "Tasks", icon: "tasks", count: ctx.overdue });
+    items.push({ href: "/projects", label: "Projects", icon: "projects" });
+  }
   if (ctx.isExec) {
     items.push({ href: "/turnout", label: "Turnout", icon: "turnout" });
     items.push({ href: "/people", label: "People", icon: "people" });
@@ -173,7 +181,7 @@ function Shell() {
   return html`<div class="shell">
     <a class="skip-link" href="#main" onClick=${(e) => { e.preventDefault(); document.getElementById("main").focus(); }}>Skip to content</a>
     <aside class="side" aria-label="Hub navigation">
-      <a class="logo" href="#/"><img src="/assets/images/logo-globe.webp" alt="" width="28" height="29" /><span>180 DC <small>Exec Hub</small></span></a>
+      <a class="logo" href="#/"><img src="/assets/images/logo-globe.webp" alt="" width="28" height="29" /><span>180 DC <small>Hub</small></span></a>
       <nav class="side__nav">
         ${items.map((it) => html`<a key=${it.href} class="side__link" href=${"#" + it.href} aria-current=${section === it.href ? "page" : null}>
           <${Icon} name=${it.icon} /><span>${it.label}</span>
@@ -190,7 +198,7 @@ function Shell() {
       </div>
     </aside>
     <header class="topbar">
-      <a class="logo" href="#/"><span>180 DC <small>Exec Hub</small></span></a>
+      <a class="logo" href="#/"><span>180 DC <small>Hub</small></span></a>
       <div class="row"><button type="button" onClick=${() => navigate("/account")}>Account</button><button type="button" onClick=${signOut}>Sign out</button></div>
     </header>
     <main class="main" id="main" tabindex="-1">
@@ -217,14 +225,17 @@ function Routes({ route }) {
   const ctx = useApp();
   const [a, b, c] = route.parts;
   if (!a) return html`<${HomePage} />`;
+  if (a === "timeline") return html`<${TimelinePage} route=${route} />`;
+  if (a === "account") return html`<${AccountPage} />`;
+  const boardOnly = ["tasks", "projects"].includes(a) ? !ctx.isStaff : ["turnout", "people"].includes(a) ? !ctx.isExec : false;
+  if (boardOnly) {
+    document.title = "For the board · 180 DC Hub";
+    return html`<${Empty} title="This page is for the board" action=${html`<a class="btn btn--ghost" href="#/timeline">Open the timeline</a>`}>
+      ${ctx.isStaff ? "Turnout and the roster are open to the exec board." : "Your timeline, attendance and project are on Home and Timeline."}<//>`;
+  }
   if (a === "tasks") return html`<${TasksPage} route=${route} />`;
   if (a === "projects" && b) return html`<${ProjectPage} id=${b} />`;
   if (a === "projects") return html`<${ProjectsPage} route=${route} />`;
-  if (a === "account") return html`<${AccountPage} />`;
-  if (!ctx.isExec && (a === "turnout" || a === "people")) {
-    document.title = "Execs only · 180 DC Exec Hub";
-    return html`<${Empty} title="Execs only">Turnout and the roster are open to the exec board.<//>`;
-  }
   if (a === "turnout" && b === "event" && c) return html`<${EventPage} id=${c} />`;
   if (a === "turnout") return html`<${TurnoutPage} route=${route} />`;
   if (a === "people") return html`<${PeoplePage} route=${route} />`;

@@ -534,7 +534,8 @@ function ProjectDrawer({ project, onClose, onSaved }) {
   const [err, setErr] = useState(null);
   const [busy, run] = useBusy();
   const set = (k) => (e) => setF({ ...f, [k]: e.currentTarget.value });
-  const leads = ctx.people.filter((x) => x.active && x.access);
+  // Only board accounts can lead a project; a member account picked here would get no PL rights.
+  const leads = ctx.people.filter((x) => x.active && ["admin", "exec", "pl"].includes(x.access));
 
   const save = async (e) => {
     e && e.preventDefault();

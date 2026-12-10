@@ -61,7 +61,7 @@ const projOther = ok(await admin.from("projects").insert({ term_id: term, client
 ok(await admin.from("project_members").insert([{ project_id: projOwn.id, member_id: members[0].id }, { project_id: projOther.id, member_id: members[1].id }]));
 const event = ok(await admin.from("events").insert({ term_id: term, title: `GBM ${tag}`, starts_at: new Date().toISOString(), counts: true }).select().single());
 
-console.log(`Exec Hub access tests (${tag})`);
+console.log(`180 DC Hub access tests (${tag})`);
 
 // ---------- Anonymous visitors ----------
 for (const t of ["people", "members", "tasks", "projects", "project_checkins", "events", "attendance", "settings", "terms", "project_scores"]) {
@@ -365,15 +365,274 @@ await test("a sign-up made outside the hub can't take over a person's email", as
   if (linked.auth_user_id) await admin.auth.admin.deleteUser(linked.auth_user_id);
 });
 
+// ---------- Member accounts and the timeline ----------
+// Setup: a roster member with a member account, one with a new member account, and timeline items for each audience.
+const mm = ok(await admin.from("members").insert([
+  { full_name: `Mo ${tag}`, email: `mo.${tag}@hub.test`, joined_on: "2020-01-01" },
+  { full_name: `Nia ${tag}`, email: `nia.${tag}@hub.test`, joined_on: "2020-01-01" },
+  { full_name: `Oz ${tag}`, email: `oz.${tag}@hub.test`, joined_on: "2020-01-01" },
+]).select());
+async function makeMemberUser(m, access) {
+  const user = ok(await admin.auth.admin.createUser({ email: m.email, password: PW, email_confirm: true })).user;
+  const person = ok(await admin.from("people").insert({ full_name: m.full_name, email: m.email, access, member_id: m.id, auth_user_id: user.id }).select().single());
+  const client = createClient(URL_, ANON, opts);
+  ok(await client.auth.signInWithPassword({ email: m.email, password: PW }));
+  return { email: m.email, user, person, client, member: m };
+}
+const M = await makeMemberUser(mm[0], "member");
+const N = await makeMemberUser(mm[1], "new_member");
+ok(await admin.from("project_members").insert({ project_id: projOwn.id, member_id: M.member.id }));
+const day = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
+const items = ok(await admin.from("tasks").insert([
+  { term_id: term, title: `T-board ${tag}`, due_on: day, audience: "board", details: null },
+  { term_id: term, title: `T-everyone ${tag}`, due_on: day, audience: "everyone", details: "Public detail" },
+  { term_id: term, title: `T-new ${tag}`, due_on: day, audience: "new_members", details: null },
+  { term_id: term, title: `T-pls ${tag}`, due_on: day, audience: "pls", details: null },
+]).select());
+const evNew = ok(await admin.from("events").insert({ term_id: term, title: `E-new ${tag}`, starts_at: new Date(Date.now() + 864e5).toISOString(), counts: false, audience: "new_members" }).select().single());
+const evBoard = ok(await admin.from("events").insert({ term_id: term, title: `E-board ${tag}`, starts_at: new Date(Date.now() + 864e5).toISOString(), counts: false, audience: "board" }).select().single());
+const titles = async (u, as = null) => ok(await u.client.rpc("hub_timeline", { p_term: term, p_as: as })).map((r) => r.title).filter((t) => t.endsWith(tag));
+
+for (const [who, u] of [["member", M], ["new member", N]]) {
+  await test(`${who} can't read tasks, events, members, attendance, projects or check-ins directly`, async () => {
+    for (const t of ["tasks", "events", "members", "attendance", "projects", "project_checkins", "project_members", "project_scores"]) {
+      const r = await u.client.from(t).select("*").limit(5);
+      assert.ok(r.error || r.data.length === 0, `${who} read ${t}`);
+    }
+    for (const v of ["event_turnout", "member_attendance"]) {
+      const r = await u.client.from(v).select("*").limit(5);
+      assert.ok(r.error || r.data.length === 0, `${who} read ${v}`);
+    }
+  });
+  await test(`${who} sees only the board and themselves in people`, async () => {
+    const rows = ok(await u.client.from("people").select("id, access, member_id"));
+    assert.ok(rows.some((p) => p.id === u.person.id), "can't see own row");
+    for (const p of rows) assert.ok(p.id === u.person.id || ["admin", "exec", "pl"].includes(p.access), `saw a ${p.access} account`);
+  });
+  await test(`${who} can't change their own account or anyone's`, async () => {
+    const r = await u.client.from("people").update({ access: "admin" }).eq("id", u.person.id).select();
+    assert.ok(r.error || r.data.length === 0);
+    assert.equal(ok(await admin.from("people").select("access").eq("id", u.person.id).single()).access, u.person.access);
+  });
+  await test(`${who} can't add tasks, events or attendance`, async () => {
+    denied(await u.client.from("tasks").insert({ term_id: term, title: "x" }));
+    denied(await u.client.from("events").insert({ term_id: term, title: "x", starts_at: new Date().toISOString() }));
+    denied(await u.client.from("attendance").insert({ event_id: event.id, member_id: u.member.id, status: "present" }));
+  });
+  await test(`${who} can't use exec or PL functions`, async () => {
+    denied(await u.client.rpc("event_set_checkin", { p_event: event.id, p_open: true }));
+    denied(await u.client.rpc("pl_update_project", { p_project: projOwn.id, p_sow_status: "signed" }));
+    assert.equal(ok(await u.client.rpc("project_team", { p_project: projOwn.id })).length, 0);
+    denied(await u.client.rpc("hub_member_accounts", { p_members: [mm[2].id], p_access: "member" }));
+  });
+}
+
+await test("a member's timeline shows everyone items only", async () => {
+  const t = await titles(M);
+  assert.ok(t.includes(`T-everyone ${tag}`) && t.includes(`GBM ${tag}`));
+  for (const hidden of [`T-board ${tag}`, `T-new ${tag}`, `T-pls ${tag}`, `E-new ${tag}`, `E-board ${tag}`]) assert.ok(!t.includes(hidden), `member saw ${hidden}`);
+});
+await test("a new member's timeline adds new-member items", async () => {
+  const t = await titles(N);
+  assert.ok(t.includes(`T-new ${tag}`) && t.includes(`E-new ${tag}`) && t.includes(`T-everyone ${tag}`));
+  for (const hidden of [`T-board ${tag}`, `T-pls ${tag}`, `E-board ${tag}`]) assert.ok(!t.includes(hidden), `new member saw ${hidden}`);
+});
+await test("members can't preview another type or the board's items", async () => {
+  for (const as of ["board", "pl", "new_member"]) {
+    const t = await titles(M, as);
+    assert.ok(!t.includes(`T-board ${tag}`) && !t.includes(`T-pls ${tag}`) && !t.includes(`T-new ${tag}`), `p_as=${as} leaked`);
+  }
+});
+await test("a PL's timeline adds PL items; execs can preview each type", async () => {
+  const p = await titles(P);
+  assert.ok(p.includes(`T-pls ${tag}`) && !p.includes(`T-new ${tag}`) && !p.includes(`T-board ${tag}`));
+  const e = await titles(E);
+  assert.ok(e.includes(`T-new ${tag}`) && e.includes(`T-pls ${tag}`) && !e.includes(`T-board ${tag}`));
+  assert.ok((await titles(E, "board")).includes(`T-board ${tag}`));
+  assert.deepEqual((await titles(E, "member")).sort(), (await titles(M)).sort());
+});
+await test("the timeline never returns check-in codes, notes or owners", async () => {
+  const rows = ok(await M.client.rpc("hub_timeline", { p_term: term }));
+  for (const r of rows) for (const k of Object.keys(r)) assert.ok(["item_type", "id", "title", "details", "starts_at", "day", "kind", "location", "counts", "audience", "my_status"].includes(k), `extra field ${k}`);
+});
+await test("strangers and anon get no timeline", async () => {
+  assert.equal(ok(await S.client.rpc("hub_timeline", { p_term: term })).length, 0);
+  const r = await anon.rpc("hub_timeline", { p_term: term });
+  assert.ok(r.error || r.data.length === 0);
+});
+await test("a member sees their own mark on an event, and only their own", async () => {
+  ok(await admin.from("attendance").insert({ event_id: event.id, member_id: M.member.id, status: "excused" }));
+  const mine = ok(await M.client.rpc("hub_timeline", { p_term: term })).find((r) => r.id === event.id);
+  assert.equal(mine.my_status, "excused");
+  // The other member has no mark: they show absent once attendance is finished, otherwise nothing.
+  const taken = ok(await admin.from("events").select("attendance_taken").eq("id", event.id).single()).attendance_taken;
+  const theirs = ok(await N.client.rpc("hub_timeline", { p_term: term })).find((r) => r.id === event.id);
+  assert.equal(theirs.my_status, taken ? "absent" : null);
+});
+await test("my_attendance returns only the caller's record", async () => {
+  const a = ok(await M.client.rpc("hub_my_attendance"));
+  assert.equal(a.member_id, M.member.id);
+  assert.equal(ok(await S.client.rpc("hub_my_attendance")), null);
+});
+await test("my_projects shows the member's team project with safe fields only", async () => {
+  const rows = ok(await M.client.rpc("hub_my_projects"));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, projOwn.id);
+  assert.ok(rows[0].team.includes(M.member.full_name));
+  assert.ok(!("notes" in rows[0]) && !("client_contact_email" in rows[0]));
+  assert.equal(ok(await N.client.rpc("hub_my_projects")).length, 0);
+});
+await test("only the president can give accounts; it never demotes a board account", async () => {
+  denied(await E.client.rpc("hub_member_accounts", { p_members: [mm[2].id], p_access: "member" }));
+  const boardMember = ok(await admin.from("members").insert({ full_name: `Ex ${tag}`, email: E.email }).select().single());
+  const n = ok(await A.client.rpc("hub_member_accounts", { p_members: [mm[2].id, boardMember.id], p_access: "new_member" }));
+  assert.equal(n, 2);
+  const oz = ok(await admin.from("people").select("access, member_id, email").eq("member_id", mm[2].id).single());
+  assert.equal(oz.access, "new_member");
+  const ex = ok(await admin.from("people").select("access, member_id").eq("id", E.person.id).single());
+  assert.equal(ex.access, "exec");
+  assert.equal(ex.member_id, boardMember.id);
+  denied(await A.client.rpc("hub_member_accounts", { p_members: [mm[2].id], p_access: "exec" }));
+});
+await test("a former exec still on the roster becomes a member, never an exec again", async () => {
+  const fm = ok(await admin.from("members").insert({ full_name: `Fx ${tag}`, email: X.email }).select().single());
+  ok(await A.client.rpc("hub_member_accounts", { p_members: [fm.id], p_access: "member" }));
+  const x = ok(await admin.from("people").select("access, active, member_id, role_title").eq("id", X.person.id).single());
+  assert.equal(x.access, "member");
+  assert.equal(x.active, true);
+  assert.equal(x.member_id, fm.id);
+  assert.equal(x.role_title, null);
+  assert.equal(ok(await X.client.rpc("hub_is_exec")), false);
+});
+await test("PLs and members can't see member accounts", async () => {
+  for (const [who, u] of [["PL", P], ["member", M]]) {
+    const rows = ok(await u.client.from("people").select("id, access"));
+    assert.ok(!rows.some((p) => (p.access === "member" || p.access === "new_member") && p.id !== u.person.id), `${who} saw member accounts`);
+  }
+  const ex = ok(await E.client.from("people").select("id").in("id", [M.person.id, N.person.id]));
+  assert.equal(ex.length, 2, "exec should see member accounts");
+});
+await test("a member account set as a project's lead gets no project-lead rights", async () => {
+  const pj = ok(await admin.from("projects").insert({ term_id: term, client_name: `Mlead ${tag}`, pl_id: M.person.id, stage: "active", notes: "secret" }).select().single());
+  assert.equal(ok(await M.client.from("projects").select("id").eq("id", pj.id)).length, 0);
+  denied(await M.client.rpc("pl_update_project", { p_project: pj.id, p_sow_status: "signed" }));
+  denied(await M.client.from("project_checkins").insert({ project_id: pj.id, health: "green", body: "x" }));
+  assert.equal(ok(await M.client.rpc("hub_leads_project", { p_project: pj.id })), false);
+  const up = await M.client.storage.from("decks").upload(`${pj.id}/${tag}.pdf`, new Blob(["%PDF-1.4"], { type: "application/pdf" }));
+  assert.ok(up.error, "member uploaded a deck");
+  await admin.from("projects").delete().eq("id", pj.id);
+});
+await test("headcount-only and non-counting events never show a member as absent", async () => {
+  const past = new Date(Date.now() - 2 * 864e5).toISOString();
+  const hist = ok(await admin.from("events").insert({ term_id: term, title: `Hist ${tag}`, starts_at: past, counts: true, attendance_taken: true, historical_headcount: 20, roster_size: 30 }).select().single());
+  const social = ok(await admin.from("events").insert({ term_id: term, title: `Social ${tag}`, starts_at: past, counts: false, attendance_taken: true }).select().single());
+  const real = ok(await admin.from("events").insert({ term_id: term, title: `Real ${tag}`, starts_at: past, counts: true, attendance_taken: true }).select().single());
+  const rows = ok(await M.client.rpc("hub_timeline", { p_term: term }));
+  assert.equal(rows.find((r) => r.id === hist.id).my_status, null);
+  assert.equal(rows.find((r) => r.id === social.id).my_status, null);
+  assert.equal(rows.find((r) => r.id === real.id).my_status, "absent");
+  await admin.from("events").delete().in("id", [hist.id, social.id, real.id]);
+});
+await test("re-saving a roster row doesn't switch a turned-off member account back on", async () => {
+  ok(await A.client.from("people").update({ active: false }).eq("id", N.person.id));
+  ok(await E.client.from("members").update({ status: "active", class_year: 2028 }).eq("id", N.member.id));
+  assert.equal(ok(await admin.from("people").select("active").eq("id", N.person.id).single()).active, false);
+  ok(await A.client.from("people").update({ active: true }).eq("id", N.person.id));
+});
+await test("roster edits follow member accounts but never board accounts", async () => {
+  ok(await E.client.from("members").update({ full_name: `Oz Renamed ${tag}`, status: "inactive" }).eq("id", mm[2].id));
+  const oz = ok(await admin.from("people").select("full_name, active").eq("member_id", mm[2].id).single());
+  assert.equal(oz.full_name, `Oz Renamed ${tag}`);
+  assert.equal(oz.active, false);
+  const exRow = ok(await admin.from("members").select("id").eq("email", E.email).single());
+  ok(await E.client.from("members").update({ email: `changed.${tag}@hub.test`, status: "inactive" }).eq("id", exRow.id));
+  const ex = ok(await admin.from("people").select("email, active").eq("id", E.person.id).single());
+  assert.equal(ex.email, E.email);
+  assert.equal(ex.active, true);
+});
+await test("deleting a roster member removes their member account's access", async () => {
+  ok(await E.client.from("members").delete().eq("id", mm[2].id));
+  const rows = ok(await admin.from("people").select("access, member_id").eq("email", mm[2].email));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].access, null);
+  assert.equal(rows[0].member_id, null);
+});
+await test("a member account needs a roster link", async () => {
+  denied(await admin.from("people").insert({ full_name: `Loose ${tag}`, email: `loose.${tag}@hub.test`, access: "member" }));
+});
+await test("bulk sign-in links are president-only", async () => {
+  const r = await callFn("create_invites", { person_ids: [M.person.id] }, await tokenOf(E));
+  assert.equal(r.status, 403);
+  const ok2 = await callFn("create_invites", { person_ids: [M.person.id, N.person.id, S.user.id] }, await tokenOf(A));
+  assert.equal(ok2.status, 200);
+  assert.equal(ok2.body.links.length, 2);
+});
+await test("a member's sign-in link works and lands on a member account", async () => {
+  const link = (await callFn("create_invite", { person_id: N.person.id }, await tokenOf(A))).body.link;
+  const r = await callFn("redeem_invite", { code: link.split("#invite=")[1] });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.email, N.email);
+});
+
+await test("PLs still see task owners who have no sign-in", async () => {
+  const adv = ok(await admin.from("people").insert({ full_name: `Adv ${tag}`, email: `adv-${tag}@hub.test` }).select().single());
+  assert.equal(ok(await P.client.from("people").select("id").eq("id", adv.id)).length, 1);
+  assert.equal(ok(await M.client.from("people").select("id").eq("id", adv.id)).length, 0);
+  await admin.from("people").delete().eq("id", adv.id);
+});
+await test("member accounts can't count the roster", async () => {
+  assert.equal(ok(await M.client.rpc("hub_expected_count", { p_event: null, p_day: "2100-01-01" })), 0);
+  assert.ok(ok(await E.client.rpc("hub_expected_count", { p_event: null, p_day: "2100-01-01" })) > 0);
+});
+await test("giving accounts leaves an existing member account's type and on/off alone", async () => {
+  ok(await A.client.from("people").update({ active: false }).eq("id", N.person.id));
+  ok(await A.client.rpc("hub_member_accounts", { p_members: [N.member.id], p_access: "member" }));
+  const n = ok(await admin.from("people").select("access, active").eq("id", N.person.id).single());
+  assert.equal(n.access, "new_member");
+  assert.equal(n.active, false);
+  ok(await A.client.from("people").update({ active: true }).eq("id", N.person.id));
+});
+await test("a roster email that another account uses gets a clear error, not a silent clash", async () => {
+  const r = await E.client.from("members").update({ email: E.email }).eq("id", M.member.id);
+  assert.ok(r.error && /Another hub account already uses/.test(r.error.message), r.error && r.error.message);
+  assert.notEqual(r.error.code, "23505");
+  const m = ok(await admin.from("members").select("email").eq("id", M.member.id).single());
+  assert.notEqual(m.email, E.email);
+});
+
+await test("roster rows that share an email with an unlinked board account can still be renamed and re-imported", async () => {
+  const em = `brd-${tag}@hub.test`;
+  const board = ok(await admin.from("people").insert({ full_name: `Brd ${tag}`, email: em, access: "pl", active: false }).select().single());
+  const row = ok(await admin.from("members").insert({ full_name: `Brd ${tag}`, email: em }).select().single());
+  ok(await E.client.from("members").update({ full_name: `Brd Renamed ${tag}` }).eq("id", row.id));
+  ok(await E.client.from("members").upsert([{ full_name: `Brd Again ${tag}`, email: em, status: "active" }], { onConflict: "email" }));
+  assert.equal(ok(await admin.from("members").select("full_name").eq("id", row.id).single()).full_name, `Brd Again ${tag}`);
+  const b = ok(await admin.from("people").select("full_name, access, member_id").eq("id", board.id).single());
+  assert.equal(b.access, "pl");
+  assert.equal(b.member_id, null);
+  await admin.from("members").delete().eq("id", row.id);
+  await admin.from("people").delete().eq("id", board.id);
+});
+await test("deleting a roster member switches their member account off", async () => {
+  const row = ok(await admin.from("members").insert({ full_name: `Del ${tag}`, email: `del-${tag}@hub.test` }).select().single());
+  ok(await A.client.rpc("hub_member_accounts", { p_members: [row.id], p_access: "member" }));
+  ok(await E.client.from("members").delete().eq("id", row.id));
+  const acct = ok(await admin.from("people").select("access, active, member_id").eq("email", `del-${tag}@hub.test`).single());
+  assert.deepEqual([acct.access, acct.active, acct.member_id], [null, false, null]);
+  assert.equal(ok(await P.client.from("people").select("id").eq("email", `del-${tag}@hub.test`)).length, 0, "PL saw a former member account");
+});
+
 // ---------- Cleanup ----------
 await admin.storage.from("decks").remove([`${projOwn.id}/${tag}.pdf`]);
 await admin.from("projects").delete().in("id", [projOwn.id, projOther.id]);
 await admin.from("events").delete().eq("id", event.id);
+await admin.from("events").delete().like("title", `%${tag}%`);
 await admin.from("members").delete().in("id", members.map((m) => m.id));
+await admin.from("members").delete().like("email", `%${tag}%`);
 await admin.from("tasks").delete().like("title", `%${tag}%`);
 const inv = ok(await admin.from("people").select("auth_user_id").eq("id", invitee.id).single());
 await admin.from("people").delete().like("full_name", `%${tag}%`);
-for (const u of [A, E, P, P2, S, X]) await admin.auth.admin.deleteUser(u.user.id);
+for (const u of [A, E, P, P2, S, X, M, N]) await admin.auth.admin.deleteUser(u.user.id);
 if (inv.auth_user_id) await admin.auth.admin.deleteUser(inv.auth_user_id);
 
 console.log(`\n${passed} passed, ${failed} failed`);

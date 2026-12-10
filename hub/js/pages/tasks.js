@@ -4,7 +4,7 @@ import * as api from "../api.js";
 import { useApp, useData, setQuery, useTitle } from "../state.js";
 import { Drawer, Empty, Loading, Banner, Avatar, PersonChip, Seg, toast, toastError, confirmDialog, useBusy } from "../ui.js";
 import { Icon } from "../icons.js";
-import { TASK_STATUS, TASK_STATUS_LABEL, CATEGORIES } from "../domain.js";
+import { TASK_STATUS, TASK_STATUS_LABEL, CATEGORIES, AUDIENCES, AUDIENCE_LABEL, MEMBER_ACCESS } from "../domain.js";
 import { todayISO, weekStart, addDays, fmtRange, fmtDay, relDue, safeUrl, byKey, groupBy } from "../util.js";
 
 const VIEWS = [
@@ -157,6 +157,7 @@ function TaskRow({ task, ctx, today, onOpen, onToggle }) {
         ${task.status === "doing" ? html`<span class="pill pill--info"><${Icon} name="clock" />Doing</span>` : null}
         ${task.status === "blocked" ? html`<span class="pill pill--bad"><${Icon} name="alert" />Blocked</span>` : null}
         ${link ? html`<span class="row" style="gap:3px"><${Icon} name="link" size=${12} />Link</span>` : null}
+        ${task.audience && task.audience !== "board" ? html`<span class="row" style="gap:3px" title="Shown on the timeline"><${Icon} name="calendar" size=${12} />Timeline: ${AUDIENCE_LABEL[task.audience]}</span>` : null}
       </div>
     </div>
     <div class="task__side">
@@ -270,6 +271,7 @@ function TaskDrawer({ task, termId, owners, onClose, onSaved }) {
     category: task.category || "Operations",
     status: task.status || "todo",
     link_url: task.link_url || "",
+    audience: task.audience || "board",
   });
   const [err, setErr] = useState(null);
   const [busy, run] = useBusy();
@@ -281,11 +283,12 @@ function TaskDrawer({ task, termId, owners, onClose, onSaved }) {
     if (!f.title.trim()) { setErr("Give the task a title."); return; }
     const link = f.link_url.trim() ? safeUrl(f.link_url) : "";
     if (f.link_url.trim() && !link) { setErr("Links must start with https://"); return; }
+    if (f.audience !== "board" && !f.due_on) { setErr("Add a due date to show this task on the timeline."); return; }
     const row = {
       ...(isNew ? { term_id: termId } : { id: task.id }),
       title: f.title.trim(), details: f.details.trim() || null, owner_id: f.owner_id || null,
       co_owner_ids: f.co_owner_ids.filter((id) => id !== f.owner_id), due_on: f.due_on || null,
-      category: f.category, status: f.status, link_url: link || null,
+      category: f.category, status: f.status, link_url: link || null, audience: f.audience,
     };
     const saved = await run(() => api.saveTask(row), isNew ? "Task added." : "Task saved.");
     if (saved) onSaved(saved);
@@ -304,6 +307,7 @@ function TaskDrawer({ task, termId, owners, onClose, onSaved }) {
         <dt>Owner</dt><dd><${PersonChip} person=${owner} /></dd>
         <dt>Due</dt><dd>${task.due_on ? fmtDay(task.due_on) : "No date"}</dd>
         <dt>Status</dt><dd>${TASK_STATUS_LABEL[task.status]}</dd>
+        <dt>Timeline</dt><dd>${task.audience && task.audience !== "board" ? AUDIENCE_LABEL[task.audience] : "Board only"}</dd>
         ${link ? html`<dt>Link</dt><dd><a href=${link} target="_blank" rel="noopener noreferrer">Open link</a></dd>` : null}
       </dl>
       ${task.details ? html`<p style="margin-top:16px;white-space:pre-wrap">${task.details}</p>` : null}
@@ -322,7 +326,7 @@ function TaskDrawer({ task, termId, owners, onClose, onSaved }) {
         <div class="field"><label for="t-owner">Owner</label>
           <select class="select" id="t-owner" value=${f.owner_id} onChange=${set("owner_id")}>
             <option value="">No owner</option>
-            ${ctx.people.filter((p) => p.active).map((p) => html`<option value=${p.id}>${p.full_name}</option>`)}
+            ${ctx.people.filter((p) => p.active && !MEMBER_ACCESS.has(p.access)).map((p) => html`<option value=${p.id}>${p.full_name}</option>`)}
           </select></div>
         <div class="field"><label for="t-due">Due</label>
           <input class="input" id="t-due" type="date" value=${f.due_on} onInput=${set("due_on")} /></div>
@@ -345,6 +349,11 @@ function TaskDrawer({ task, termId, owners, onClose, onSaved }) {
               onChange=${(e) => setF({ ...f, co_owner_ids: e.currentTarget.checked ? [...f.co_owner_ids, p.id] : f.co_owner_ids.filter((x) => x !== p.id) })} />${p.full_name}</label>`)}
         </div>
       </fieldset>
+      <div class="field"><label for="t-aud">Show on the timeline</label>
+        <select class="select" id="t-aud" value=${f.audience} onChange=${set("audience")}>
+          ${AUDIENCES.map((a) => html`<option value=${a.value}>${a.value === "board" ? "No, keep it on the board" : `Yes, for ${a.label.toLowerCase()}`}</option>`)}
+        </select>
+        <span class="hint">${f.audience === "board" ? "Only the board sees this task." : "They see the title, due date, category and details, not the owner or status. Needs a due date."}</span></div>
       <div class="field"><label for="t-details">Details</label>
         <textarea class="textarea" id="t-details" value=${f.details} onInput=${set("details")} maxlength="4000"></textarea></div>
       <div class="field"><label for="t-link">Link (optional)</label>

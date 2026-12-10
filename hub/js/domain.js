@@ -4,7 +4,20 @@ export const ACCESS = {
   admin: "President (admin)",
   exec: "Exec",
   pl: "Project lead",
+  member: "Member",
+  new_member: "New member",
 };
+export const BOARD_ACCESS = new Set(["admin", "exec", "pl"]);
+export const MEMBER_ACCESS = new Set(["member", "new_member"]);
+
+// Who sees an event or task on the timeline.
+export const AUDIENCES = [
+  { value: "everyone", label: "Everyone", hint: "Every member, new member, PL and the board" },
+  { value: "new_members", label: "New members", hint: "New members and the board" },
+  { value: "pls", label: "Project leads", hint: "PLs and the board" },
+  { value: "board", label: "Board only", hint: "Only the board sees it" },
+];
+export const AUDIENCE_LABEL = Object.fromEntries(AUDIENCES.map((a) => [a.value, a.label]));
 
 export const TASK_STATUS = [
   { value: "todo", label: "To do" },
@@ -70,3 +83,4 @@ export const ATT_STATUS = [
   { value: "excused", label: "Excused", short: "E", cls: "e" },
   { value: "absent", label: "Absent", short: "A", cls: "a" },
 ];
+export const ATT_LABEL = Object.fromEntries(ATT_STATUS.map((s) => [s.value, s.label]));

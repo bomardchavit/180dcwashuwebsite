@@ -1,5 +1,6 @@
-// hub-admin: invite links for the Exec Hub.
+// hub-admin: invite links for the 180 DC Hub.
 //   create_invite (president only): makes a single-use sign-in link that lasts 7 days.
+//   create_invites (president only): the same for up to 200 people at once.
 //   redeem_invite (anyone holding a link): turns a valid link into a one-time sign-in token.
 // The service key never leaves this function. Codes are stored only as SHA-256 hashes.
 import { createClient } from "npm:@supabase/supabase-js@2.120.0";
@@ -90,8 +91,37 @@ async function createInvite(req: Request, body: Record<string, unknown>) {
   return { link: `${HUB_URL}#invite=${code}`, expires_at: expires, email: person.email, name: person.full_name };
 }
 
+// Many links at once (president only), for giving the roster accounts. Same codes, hashing and expiry as
+// create_invite; people who can't get a link are listed with the reason instead.
+async function createInvites(req: Request, body: Record<string, unknown>) {
+  const me = await caller(req);
+  if (me.access !== "admin") throw new HttpError(403, "Only the president can create sign-in links.");
+  const ids = Array.isArray(body.person_ids) ? [...new Set(body.person_ids.map(String))] : [];
+  if (!ids.length) throw new HttpError(400, "Pick at least one person.");
+  if (ids.length > 200) throw new HttpError(400, "Make at most 200 links at a time.");
+  const { data: people, error } = await admin.from("people")
+    .select("id, full_name, email, access, active").in("id", ids);
+  if (error) throw new HttpError(500, "Couldn't look those people up. Try again.");
+
+  const links: Array<Record<string, unknown>> = [];
+  const skipped: Array<Record<string, unknown>> = [];
+  let expires: unknown = null;
+  for (const p of people ?? []) {
+    if (!p.active || !p.access) { skipped.push({ name: p.full_name, reason: "No hub access" }); continue; }
+    if (!p.email) { skipped.push({ name: p.full_name, reason: "No email" }); continue; }
+    const code = newCode();
+    const { data: exp, error: e2 } = await admin.rpc("hub_invite_create", {
+      p_person: p.id, p_code_hash: await sha256Hex(code), p_created_by: me.id,
+    });
+    if (e2) { skipped.push({ name: p.full_name, reason: "Couldn't save the link" }); continue; }
+    expires = exp;
+    links.push({ person_id: p.id, name: p.full_name, email: p.email, access: p.access, link: `${HUB_URL}#invite=${code}` });
+  }
+  return { links, skipped, expires_at: expires };
+}
+
 async function findAuthUserByEmail(email: string) {
-  // The hub has a few dozen accounts at most, so a paged scan is cheap and has no side effects.
+  // Even with member accounts the hub has a few hundred sign-ins at most, so a paged scan is cheap and has no side effects.
   for (let page = 1; page <= 20; page++) {
     const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 200 });
     if (error) throw new HttpError(500, "Couldn't look up the account. Try again.");
@@ -166,6 +196,7 @@ Deno.serve(async (req) => {
   try {
     switch (body.action) {
       case "create_invite": return reply(req, 200, await createInvite(req, body));
+      case "create_invites": return reply(req, 200, await createInvites(req, body));
       case "redeem_invite": return reply(req, 200, await redeemInvite(req, body));
       default: return reply(req, 400, { error: "Unknown action." });
     }

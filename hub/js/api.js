@@ -70,7 +70,7 @@ export async function adminCall(action, payload = {}, { anonymous = false } = {}
 // ---------------- Shared lookups ----------------
 export async function loadBoot() {
   const [people, terms, settings] = await Promise.all([
-    from("people").select("id, full_name, email, role_title, access, active, auth_user_id").order("full_name"),
+    from("people").select("id, full_name, email, role_title, access, active, auth_user_id, member_id").order("full_name"),
     from("terms").select("*").order("starts_on", { ascending: false }),
     from("settings").select("*").eq("id", 1).maybeSingle(),
   ]);
@@ -238,6 +238,33 @@ export async function savePerson(row) {
 }
 export async function createInvite(personId) {
   return adminCall("create_invite", { person_id: personId });
+}
+export async function createInvites(personIds) {
+  return adminCall("create_invites", { person_ids: personIds });
+}
+// Gives roster members hub accounts (president only). Returns how many accounts were created or changed.
+export async function giveMemberAccounts(memberIds, access) {
+  return must(await sb().rpc("hub_member_accounts", { p_members: memberIds, p_access: access }));
+}
+export async function accountsForMembers(memberIds) {
+  if (!memberIds.length) return [];
+  return must(await from("people").select("id, full_name, email, access, active, auth_user_id, member_id").in("member_id", memberIds));
+}
+export async function setAccess(personIds, access) {
+  if (!personIds.length) return [];
+  return must(await from("people").update({ access }).in("id", personIds).select("id"));
+}
+
+// ---------------- What members see ----------------
+// The term's events and milestones for the caller's account type. Execs can preview another type.
+export async function timeline(termId, as = null) {
+  return must(await sb().rpc("hub_timeline", { p_term: termId, p_as: as }));
+}
+export async function myAttendance() {
+  return must(await sb().rpc("hub_my_attendance"));
+}
+export async function myProjects() {
+  return must(await sb().rpc("hub_my_projects"));
 }
 
 // ---------------- Backup ----------------

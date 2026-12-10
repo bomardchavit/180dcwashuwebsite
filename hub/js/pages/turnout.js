@@ -5,7 +5,7 @@ import { useApp, useData, setQuery, navigate, useTitle } from "../state.js";
 import { Drawer, Modal, Empty, Loading, Banner, Seg, toast, toastError, confirmDialog, useBusy } from "../ui.js";
 import { Icon } from "../icons.js";
 import { TurnoutChart } from "../charts.js";
-import { EVENT_KINDS, EVENT_KIND_LABEL, ATT_STATUS } from "../domain.js";
+import { EVENT_KINDS, EVENT_KIND_LABEL, ATT_STATUS, AUDIENCES } from "../domain.js";
 import { HUB_URL } from "../config.js";
 import { todayISO, fmtShort, fmtTs, fmtTime, pct, chicagoToISO, tsToChicagoParts, tsDayISO, toCSV, downloadText, copyText, normName, normEmail, parseCSV, byKey } from "../util.js";
 
@@ -430,7 +430,7 @@ export function EventDrawer({ event, onClose, onSaved }) {
   const [f, setF] = useState({
     title: event.title || "", kind: event.kind || "gbm", term_id: event.term_id || (ctx.term && ctx.term.id) || "",
     day: parts.day || todayISO(), time: parts.time || "19:00", location: event.location || "",
-    counts: event.counts ?? true, note: event.note || "",
+    counts: event.counts ?? true, note: event.note || "", audience: event.audience || "everyone",
     historical_headcount: event.historical_headcount ?? "", roster_size: event.roster_size ?? "",
   });
   const [err, setErr] = useState(null);
@@ -447,7 +447,7 @@ export function EventDrawer({ event, onClose, onSaved }) {
     const row = {
       ...(isNew ? {} : { id: event.id }),
       title: f.title.trim(), kind: f.kind, term_id: f.term_id, starts_at: chicagoToISO(f.day, f.time || "19:00"),
-      location: f.location.trim() || null, counts: !!f.counts, note: f.note.trim() || null,
+      location: f.location.trim() || null, counts: !!f.counts, note: f.note.trim() || null, audience: f.audience,
       historical_headcount: head, ...(head != null ? { roster_size: int(f.roster_size), attendance_taken: true } : {}),
     };
     const saved = await run(() => api.saveEvent(row), isNew ? "Event added." : "Event saved.");
@@ -472,7 +472,10 @@ export function EventDrawer({ event, onClose, onSaved }) {
       </div>
       <div class="field"><label for="e-loc">Location</label><input class="input" id="e-loc" placeholder="Simon 113" value=${f.location} onInput=${set("location")} maxlength="160" /></div>
       <label class="check" style="margin-top:14px"><input type="checkbox" checked=${f.counts} onChange=${(e) => setF({ ...f, counts: e.currentTarget.checked })} />Counts toward attendance (GBMs and presentations)</label>
-      <div class="field"><label for="e-note">Note</label><input class="input" id="e-note" value=${f.note} onInput=${set("note")} maxlength="500" /></div>
+      <div class="field"><label for="e-aud">Who sees it on the timeline</label>
+        <select class="select" id="e-aud" value=${f.audience} onChange=${set("audience")}>
+          ${AUDIENCES.filter((a) => a.value !== "board" || f.audience === "board").map((a) => html`<option value=${a.value}>${a.label}: ${a.hint}</option>`)}</select></div>
+      <div class="field"><label for="e-note">Note (board only)</label><input class="input" id="e-note" value=${f.note} onInput=${set("note")} maxlength="500" /></div>
       <details style="margin-top:16px"><summary class="small" style="cursor:pointer;font-weight:650">Past event without per-person records</summary>
         <p class="xs muted" style="margin:8px 0">For old events where you only have a headcount. Leave blank for normal events.</p>
         <div class="field-row">
