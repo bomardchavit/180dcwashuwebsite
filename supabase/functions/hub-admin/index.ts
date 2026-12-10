@@ -2,6 +2,7 @@
 //   create_invite (president only): makes a single-use sign-in link that lasts 7 days.
 //   create_invites (president only): the same for up to 200 people at once.
 //   redeem_invite (anyone holding a link): turns a valid link into a one-time sign-in token.
+//   send_reset (anyone): emails a set-your-password link to an active hub person; same reply for everyone.
 // The service key never leaves this function. Codes are stored only as SHA-256 hashes.
 import { createClient } from "npm:@supabase/supabase-js@2.120.0";
 
@@ -132,19 +133,13 @@ async function findAuthUserByEmail(email: string) {
   return null;
 }
 
-async function redeemInvite(_req: Request, body: Record<string, unknown>) {
-  const code = String(body.code ?? "");
-  if (!/^[A-Za-z0-9_-]{30,80}$/.test(code)) throw new HttpError(400, "That link isn't valid. Ask the president for a new one.");
-  const { data: rows, error } = await admin.rpc("hub_invite_redeem", { p_code_hash: await sha256Hex(code) });
-  if (error) throw new HttpError(500, "Couldn't check the link. Try again.");
-  const row = Array.isArray(rows) ? rows[0] : null;
-  if (!row) throw new HttpError(400, "This link has expired or was already used. Ask the president for a new one.");
-
-  const email = String(row.email).toLowerCase();
+// Finds or makes the Supabase sign-in account for a hub person and links it to them. Used by sign-in
+// links and by password-reset emails.
+async function ensureAuthUser(personId: string, email: string, authUserId: string | null) {
   let userId: string | null = null;
 
-  if (row.auth_user_id) {
-    const { data: got } = await admin.auth.admin.getUserById(row.auth_user_id);
+  if (authUserId) {
+    const { data: got } = await admin.auth.admin.getUserById(authUserId);
     if (got?.user) {
       userId = got.user.id;
       if ((got.user.email ?? "").toLowerCase() !== email) {
@@ -158,7 +153,7 @@ async function redeemInvite(_req: Request, body: Record<string, unknown>) {
     const existing = await findAuthUserByEmail(email);
     if (existing) {
       const { data: linked } = await admin.from("people").select("id").eq("auth_user_id", existing.id).maybeSingle();
-      if (linked && linked.id !== row.person_id) throw new HttpError(409, "That email belongs to another hub account.");
+      if (linked && linked.id !== personId) throw new HttpError(409, "That email belongs to another hub account.");
       if (!linked) {
         // An account someone made for this address outside the hub: remove it so no password set by
         // whoever created it survives, then start clean.
@@ -169,22 +164,82 @@ async function redeemInvite(_req: Request, body: Record<string, unknown>) {
     }
   }
 
+  let created = false;
   if (!userId) {
-    const { data: created, error: ce } = await admin.auth.admin.createUser({
+    const { data: made, error: ce } = await admin.auth.admin.createUser({
       email, email_confirm: true, user_metadata: { password_set: false },
     });
-    if (ce || !created.user) throw new HttpError(500, "Couldn't create the account. Try again.");
-    userId = created.user.id;
-  } else {
-    await admin.auth.admin.updateUserById(userId, { user_metadata: { password_set: false } });
+    if (ce || !made.user) throw new HttpError(500, "Couldn't create the account. Try again.");
+    userId = made.user.id;
+    created = true;
   }
 
-  const { error: le } = await admin.from("people").update({ auth_user_id: userId }).eq("id", row.person_id);
+  const { error: le } = await admin.from("people").update({ auth_user_id: userId }).eq("id", personId);
   if (le) throw new HttpError(500, "Couldn't link the account. Try again.");
+  return { userId, created };
+}
+
+async function redeemInvite(_req: Request, body: Record<string, unknown>) {
+  const code = String(body.code ?? "");
+  if (!/^[A-Za-z0-9_-]{30,80}$/.test(code)) throw new HttpError(400, "That link isn't valid. Ask the president for a new one.");
+  const { data: rows, error } = await admin.rpc("hub_invite_redeem", { p_code_hash: await sha256Hex(code) });
+  if (error) throw new HttpError(500, "Couldn't check the link. Try again.");
+  const row = Array.isArray(rows) ? rows[0] : null;
+  if (!row) throw new HttpError(400, "This link has expired or was already used. Ask the president for a new one.");
+
+  const email = String(row.email).toLowerCase();
+  const { userId, created } = await ensureAuthUser(row.person_id, email, row.auth_user_id ?? null);
+  // A sign-in link always ends with choosing a password, which is also how the president resets one.
+  if (!created) await admin.auth.admin.updateUserById(userId, { user_metadata: { password_set: false } });
 
   const { data: link, error: ge } = await admin.auth.admin.generateLink({ type: "magiclink", email });
   if (ge || !link?.properties?.hashed_token) throw new HttpError(500, "Couldn't start sign-in. Try again.");
   return { token_hash: link.properties.hashed_token, email };
+}
+
+// "Forgot your password or signing in for the first time?": emails a one-time link (Supabase's recovery
+// email, through the project's SMTP sender) to an active hub person. The reply is the same whether or not
+// the email is on the roster, and the work runs after the reply so its timing gives nothing away either.
+// It never moves a login to a new address: if someone's hub email no longer matches their login (an exec
+// edited it), only the president's sign-in link can move it.
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const RESET_COOLDOWN_MS = 5 * 60 * 1000; // a second request this soon would cancel the first email's link
+async function sendReset(_req: Request, body: Record<string, unknown>) {
+  const email = String(body.email ?? "").trim().toLowerCase();
+  if (email.length > 254 || !EMAIL_RE.test(email)) throw new HttpError(400, "Enter your WashU email.");
+  const work = (async () => {
+    try {
+      const { data: person } = await admin.from("people")
+        .select("id, auth_user_id, active, access").eq("email", email).maybeSingle();
+      if (!person || !person.active || !person.access) return;
+      if (person.auth_user_id) {
+        const { data: got, error: ge } = await admin.auth.admin.getUserById(person.auth_user_id);
+        const user = got?.user;
+        if (ge || !user) {
+          console.error("send_reset: skipped, couldn't look up the login:", ge?.message ?? "not found");
+          return;
+        }
+        if ((user.email ?? "").toLowerCase() !== email) {
+          console.error("send_reset: skipped, the login email differs from the hub email (needs a sign-in link)");
+          return;
+        }
+        // Sign-in links set the same timestamp, so a link that has since been used doesn't count.
+        const last = user.recovery_sent_at ? Date.parse(user.recovery_sent_at) : 0;
+        const usedSince = user.last_sign_in_at ? Date.parse(user.last_sign_in_at) >= last : false;
+        if (last && !usedSince && Date.now() - last < RESET_COOLDOWN_MS) return;
+      } else {
+        await ensureAuthUser(person.id, email, null);
+      }
+      const { error } = await admin.auth.resetPasswordForEmail(email, { redirectTo: HUB_URL });
+      if (error) console.error("send_reset: the email wasn't sent:", error.status, error.code ?? "", error.message);
+    } catch (e) {
+      console.error("send_reset failed:", e instanceof Error ? e.message : e);
+    }
+  })();
+  // deno-lint-ignore no-explicit-any
+  const rt = (globalThis as any).EdgeRuntime;
+  if (rt && typeof rt.waitUntil === "function") rt.waitUntil(work); else await work;
+  return { ok: true };
 }
 
 Deno.serve(async (req) => {
@@ -198,6 +253,7 @@ Deno.serve(async (req) => {
       case "create_invite": return reply(req, 200, await createInvite(req, body));
       case "create_invites": return reply(req, 200, await createInvites(req, body));
       case "redeem_invite": return reply(req, 200, await redeemInvite(req, body));
+      case "send_reset": return reply(req, 200, await sendReset(req, body));
       default: return reply(req, 400, { error: "Unknown action." });
     }
   } catch (e) {

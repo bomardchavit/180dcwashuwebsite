@@ -66,7 +66,7 @@ Everyone also gets a **Timeline**: the term's GBMs, events and key dates, filter
 
 - `hub/`: the app itself, plain JavaScript modules with Preact and htm vendored in `hub/vendor/` (no build step).
 - **Supabase** (Postgres, sign-in and file storage) holds the data. `supabase/migrations/` is the whole database: tables, row-level security, and the rules (for example, check-in codes and the deck-before-close rule are enforced in the database, not just the page). `hub/js/config.js` has the project's URL and publishable key, which are safe to publish because row-level security protects the data.
-- `supabase/functions/hub-admin/` makes (one at a time or in bulk) and redeems sign-in links.
+- `supabase/functions/hub-admin/` makes (one at a time or in bulk) and redeems sign-in links, and sends the "set or reset your password" email (`supabase/templates/recovery.html`).
 - `api/hub-keepalive.js` (Vercel cron, daily) and `.github/workflows/hub-keepalive.yml` (every 3 days, backup) ping the database so the free plan never pauses it.
 
 ### Access
@@ -78,6 +78,8 @@ Everyone also gets a **Timeline**: the term's GBMs, events and key dates, filter
 - **New member**: the same as a member, plus new-member items (welcome, training, socials) on the timeline and a Getting started card on Home.
 
 To add a board member or PL: People → Hub access → Add person, then **Sign-in link**, and send the link to them yourself. Each link works once and lasts 7 days; on first use they set a password. A new link cancels the old one, so it's also how to reset a forgotten password. When someone leaves the board, edit them and untick **Active**: they lose access right away.
+
+**Forgot password, or first sign-in by email**: anyone with active hub access can click **Forgot your password or signing in for the first time?** on the sign-in page, enter their WashU email, and get a one-time link that lets them choose a password. The page answers the same whether or not the email is in the hub. It doesn't send a second email within 5 minutes while the first link is unused (that would cancel it), Supabase itself sends at most one per person per minute, and it never moves a login to a new email: if an exec changed someone's email, send them a sign-in link instead. It only works once the email sender below is set up.
 
 To give members accounts: People → Member roster → **Give hub accounts**, pick New member or Member and who gets one, then **Make links**. You get a CSV (name, first name, email, link) to send with a mail merge, or copy each person's message. Member accounts follow the roster: changing a member's name or email there updates their account (after an email change they keep signing in with the old email until you send them a new sign-in link), and setting them inactive or alumni turns it off (setting them active again turns it back on). When you give accounts, existing member accounts stay as they are (change a type, or switch one off, under Hub access) and board accounts keep their access; a former board member whose account is off gets a member account in its place if you tick them. When new members finish their first semester, use **Make new members full members** under People → Hub access → Member accounts.
 
@@ -114,6 +116,17 @@ Only needed if the hub ever moves to a new database (the live one is already set
      (select id from public.people where email = '<president email>'),
      encode(extensions.digest('<code>', 'sha256'), 'hex'), null);
    ```
+
+### Password emails (one-time setup)
+
+Supabase's built-in email only reaches the Supabase team, so the hub needs its own sender before **Forgot your password?** can email anyone. In the Supabase dashboard for the live project:
+
+1. **Authentication → Sign In / Providers**: turn off **Allow new users to sign up** (hub accounts are only made by the hub, and open sign-ups would let anyone make the project send email).
+2. **Authentication → URL Configuration**: set **Site URL** to `https://180dcwashu.com/hub/` and add `https://180dcwashu.com/hub/` under **Redirect URLs**.
+3. **Authentication → Emails → SMTP Settings**: turn on custom SMTP with a sender the club owns (for example Resend with the 180dcwashu.com domain, or a Google account with an app password). Sender name: `180 DC Hub`.
+4. **Authentication → Emails → Reset Password**: subject `Set your 180 DC Hub password`, and paste the body of `supabase/templates/recovery.html` (everything after the comment).
+5. **Authentication → Rate Limits**: raise **emails sent per hour** to about 100, so a whole-club announcement doesn't hit the limit.
+6. Test it before announcing it: request a link for your own email on the live sign-in page, open it, and set a password. If no email comes, search Edge Functions → hub-admin → Logs for `send_reset`. A second request within 5 minutes sends nothing and logs nothing, so wait before trying again.
 
 ### Looking after it
 

@@ -32,6 +32,21 @@ export async function redeemInvite(code) {
   await sb().auth.signOut({ scope: "local" });
   return must(await sb().auth.verifyOtp({ token_hash, type: "email" }));
 }
+// "Forgot your password or signing in for the first time?": the server emails a link if the email has hub
+// access, and answers the same either way.
+export async function sendReset(email) {
+  return adminCall("send_reset", { email: email.trim().toLowerCase() }, { anonymous: true });
+}
+// The emailed link carries a one-time token; it's used only when the person presses Continue.
+export async function redeemReset(token_hash) {
+  await sb().auth.signOut({ scope: "local" });
+  return must(await sb().auth.verifyOtp({ token_hash, type: "recovery" }));
+}
+// Supabase's default email template lands with the session already in the address bar.
+export async function useRecoveryTokens(access_token, refresh_token) {
+  await sb().auth.signOut({ scope: "local" });
+  return must(await sb().auth.setSession({ access_token, refresh_token }));
+}
 export async function signInWithPassword(email, password) {
   return must(await sb().auth.signInWithPassword({ email: email.trim().toLowerCase(), password }));
 }

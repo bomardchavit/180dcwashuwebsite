@@ -1,0 +1,9 @@
+<!-- 180 DC Hub: the "set or reset your password" email. Paste into Supabase: Authentication > Emails >
+     Reset Password. RedirectTo is the hub address the hub-admin function passes (https://180dcwashu.com/hub/,
+     which must be in Redirect URLs). The hub only uses the token after a click, so mail scanners that open
+     links can't use it up. -->
+<h2>Set your 180 DC Hub password</h2>
+<p>Hi! Someone asked to set or reset the password for {{ .Email }} on the 180 DC Hub.</p>
+<p><a href="{{ .RedirectTo }}#reset={{ .TokenHash }}">Choose my password</a></p>
+<p>The link works once and expires soon. If you didn't ask for this, you can ignore this email and nothing changes.</p>
+<p>180 Degrees Consulting WashU</p>

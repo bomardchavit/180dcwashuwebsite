@@ -41,7 +41,7 @@ function AccessTab() {
   };
 
   return html`<div class="stack">
-    ${ctx.isAdmin ? html`<${Banner} tone="info">Add a board member or PL with their WashU email and an access level, then make a sign-in link and send it to them yourself (text, Slack or email). Members get accounts from the Member roster. Each link works once and lasts 7 days; on first use they set a password. Making a new link cancels their old one, which is also how you reset a forgotten password.<//>` : null}
+    ${ctx.isAdmin ? html`<${Banner} tone="info">Add a board member or PL with their WashU email and an access level, then make a sign-in link and send it to them yourself (text, Slack or email). Members get accounts from the Member roster. Each link works once and lasts 7 days; on first use they set a password. Making a new link cancels their old one. People can also reset a forgotten password themselves from the sign-in page.<//>` : null}
     <section class="card">
       <div class="card__head"><h2>Board and project leads</h2>
         ${ctx.isAdmin ? html`<button class="btn btn--dark btn--sm" type="button" onClick=${() => setEditing({})}><${Icon} name="plus" />Add person</button>` : null}</div>

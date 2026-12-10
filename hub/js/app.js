@@ -6,7 +6,7 @@ import { Toasts, ConfirmHost, Avatar, Loading, Empty, toastError } from "./ui.js
 import { Icon } from "./icons.js";
 import { ACCESS } from "./domain.js";
 import { todayISO } from "./util.js";
-import { SignIn, SetPassword, NotLinked, Redeeming, InviteWelcome } from "./pages/auth.js";
+import { SignIn, SetPassword, NotLinked, Redeeming, InviteWelcome, ResetWelcome } from "./pages/auth.js";
 import { HomePage } from "./pages/home.js";
 import { TasksPage } from "./pages/tasks.js";
 import { ProjectsPage, ProjectPage } from "./pages/projects.js";
@@ -15,51 +15,87 @@ import { PeoplePage } from "./pages/people.js";
 import { TimelinePage } from "./pages/timeline.js";
 import { AccountPage } from "./pages/account.js";
 
-// The code leaves the address bar right away; it waits in this tab's session storage until the person
-// presses Continue. Using it only on a click means email link scanners that open pages can't use it up.
-const INVITE_KEY = "hub.invite";
-function takeInviteCode() {
-  const m = location.hash.match(/(?:^#|[&?])invite=([A-Za-z0-9_-]+)/);
+// Links from the president (#invite=CODE) and from reset emails (#reset=TOKEN) leave the address bar right
+// away and wait in this tab's session storage until the person presses Continue. Using them only on a click
+// means email link scanners that open pages can't use them up.
+const LINK_KEY = "hub.link";
+const LINK_RE = /(?:^#|[&?])(invite|reset)=([A-Za-z0-9_-]+)/;
+function clearHash() {
+  history.replaceState(null, "", location.pathname + "#/");
+}
+function takeLink() {
+  const h = location.hash;
+  const m = h.match(LINK_RE);
   if (m) {
-    history.replaceState(null, "", location.pathname + "#/");
-    try { sessionStorage.setItem(INVITE_KEY, m[1]); } catch { /* still works for this page view */ }
-    return m[1];
+    clearHash();
+    const link = { kind: m[1], code: m[2] };
+    try { sessionStorage.setItem(LINK_KEY, JSON.stringify(link)); } catch { /* still works for this page view */ }
+    return link;
   }
-  try { return sessionStorage.getItem(INVITE_KEY); } catch { return null; }
+  if (!h.startsWith("#/")) {
+    // Supabase's default recovery email lands with the session (or an error) in the address bar.
+    const q = new URLSearchParams(h.replace(/^#/, ""));
+    if (q.get("type") === "recovery" && q.get("access_token") && q.get("refresh_token")) {
+      clearHash();
+      return { kind: "tokens", access_token: q.get("access_token"), refresh_token: q.get("refresh_token") };
+    }
+    if (q.has("error_code") || q.has("error")) {
+      clearHash();
+      return { kind: "error" };
+    }
+  }
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(LINK_KEY) || "null");
+    if (saved && (saved.kind === "invite" || saved.kind === "reset") && typeof saved.code === "string") return saved;
+  } catch { /* ignore */ }
+  return null;
 }
-function forgetInviteCode() {
-  try { sessionStorage.removeItem(INVITE_KEY); } catch { /* ignore */ }
+function forgetLink() {
+  try { sessionStorage.removeItem(LINK_KEY); } catch { /* ignore */ }
 }
-// A sign-in link pasted into a tab that already has the hub open only changes the hash, so start over.
+// A link pasted into a tab that already has the hub open only changes the hash, so start over.
 window.addEventListener("hashchange", () => {
-  if (/(?:^#|[&?])invite=/.test(location.hash)) location.reload();
+  if (LINK_RE.test(location.hash) || /(?:^#|&)type=recovery(?:&|$)/.test(location.hash)) location.reload();
 });
+
+const EXPIRED_RESET = "That link has expired or was already used. Request a new one below.";
 
 function App() {
   const [phase, setPhase] = useState("boot");
   const [boot, setBoot] = useState(null);
   const [notice, setNotice] = useState(null);
   const [overdue, setOverdue] = useState(0);
-  const [inviteCode, setInviteCode] = useState(null);
+  const [link, setLink] = useState(null);
+  const [pwMode, setPwMode] = useState("first");
   const redeeming = useRef(false);
 
-  const loadProfile = useCallback(async (session) => {
+  // newPassword: they came from a reset email, so they choose a new password before the hub opens.
+  const loadProfile = useCallback(async (session, { newPassword = false } = {}) => {
     const me = await api.getMe();
     if (!me) { setPhase("nolink"); return; }
     const data = await api.loadBoot();
     const term = data.terms.find((t) => t.is_current) || data.terms[0] || null;
     setBoot({ me, session, ...data, term });
-    setPhase(session.user.user_metadata && session.user.user_metadata.password_set === false ? "setpw" : "ready");
+    const firstTime = session.user.user_metadata && session.user.user_metadata.password_set === false;
+    setPwMode(firstTime ? "first" : "reset");
+    setPhase(firstTime || newPassword ? "setpw" : "ready");
   }, []);
 
   useEffect(() => {
     let sub = null;
     (async () => {
       try {
-        const code = takeInviteCode();
-        if (code) {
-          setInviteCode(code);
-          setPhase("invite");
+        const found = takeLink();
+        if (found && (found.kind === "invite" || found.kind === "reset")) {
+          setLink(found);
+          setPhase(found.kind);
+        } else if (found && found.kind === "tokens") {
+          // Kept in memory only, and used only when the person presses Continue.
+          setLink(found);
+          setPhase("reset");
+        } else if (found && found.kind === "error") {
+          setNotice(EXPIRED_RESET);
+          setPhase("signin");
         } else {
           const session = await api.getSession();
           if (session) await loadProfile(session); else setPhase("signin");
@@ -113,17 +149,19 @@ function App() {
   }, [boot, overdue, reloadBoot, refreshCounts]);
 
   const redeem = async () => {
+    const isReset = link.kind === "reset" || link.kind === "tokens";
     setPhase("redeem");
     redeeming.current = true;
     try {
-      const { session } = await api.redeemInvite(inviteCode);
-      forgetInviteCode();
-      setInviteCode(null);
-      await loadProfile(session);
+      const { session } = link.kind === "tokens" ? await api.useRecoveryTokens(link.access_token, link.refresh_token)
+        : isReset ? await api.redeemReset(link.code) : await api.redeemInvite(link.code);
+      forgetLink();
+      setLink(null);
+      await loadProfile(session, { newPassword: isReset });
     } catch (e) {
-      forgetInviteCode();
-      setInviteCode(null);
-      setNotice(e.message || "That link didn't work. Ask the president for a new one.");
+      forgetLink();
+      setLink(null);
+      setNotice(isReset ? EXPIRED_RESET : (e.message || "That link didn't work. Ask the president for a new one."));
       setPhase("signin");
     } finally {
       redeeming.current = false;
@@ -139,10 +177,11 @@ function App() {
   let body;
   if (phase === "boot") body = html`<div class="boot" aria-busy="true"><div class="boot__dot"></div><span class="sr-only">Loading the hub</span></div>`;
   else if (phase === "invite") body = html`<${InviteWelcome} onContinue=${redeem} />`;
+  else if (phase === "reset") body = html`<${ResetWelcome} onContinue=${redeem} />`;
   else if (phase === "redeem") body = html`<${Redeeming} />`;
   else if (phase === "signin") body = html`<${SignIn} notice=${notice} onSignedIn=${onSignedIn} />`;
   else if (phase === "nolink") body = html`<${NotLinked} />`;
-  else if (phase === "setpw") body = html`<${Ctx.Provider} value=${ctx}><${SetPassword} first onDone=${() => setPhase("ready")} /><//>`;
+  else if (phase === "setpw") body = html`<${Ctx.Provider} value=${ctx}><${SetPassword} reset=${pwMode === "reset"} onDone=${() => setPhase("ready")} /><//>`;
   else if (phase === "error") body = html`<div class="boot"><${Empty} title="The hub couldn't start">${notice || "Refresh the page to try again."}<//></div>`;
   else body = html`<${Ctx.Provider} value=${ctx}><${Shell} /><//>`;
 

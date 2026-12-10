@@ -378,6 +378,11 @@ button {
   transform-origin: left;
 }
 
+/* "Member login" sits closer to "Join us" than the header's usual gap. */
+.header-inner > .nav-cta--hub {
+  margin-right: -1.5rem;
+}
+
 .menu-toggle,
 .menu {
   display: none;
@@ -487,6 +492,12 @@ button {
 
   .menu .btn {
     align-self: flex-start;
+  }
+
+  .menu__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
   }
 }
 

@@ -622,6 +622,126 @@ await test("deleting a roster member switches their member account off", async (
   assert.equal(ok(await P.client.from("people").select("id").eq("email", `del-${tag}@hub.test`)).length, 0, "PL saw a former member account");
 });
 
+// ---------- Forgot password / first sign-in by email ----------
+const MAILPIT = process.env.MAILPIT_URL || process.env.INBUCKET_URL;
+const resetUsers = [];
+// send_reset answers right away and does its work afterwards, so wait for the email to land.
+async function resetEmailTo(address, { wait = 8000 } = {}) {
+  const until = Date.now() + wait;
+  while (Date.now() < until) {
+    const list = await (await fetch(`${MAILPIT}/api/v1/messages?limit=200`)).json();
+    const hit = (list.messages || []).find((m) => (m.To || []).some((t) => t.Address.toLowerCase() === address));
+    if (hit) {
+      const msg = await (await fetch(`${MAILPIT}/api/v1/message/${hit.ID}`)).json();
+      await fetch(`${MAILPIT}/api/v1/messages`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ IDs: [hit.ID] }) });
+      const m = msg.HTML.match(/href="([^"]*)#reset=([0-9a-f]+)"/);
+      return m ? { base: m[1], token: m[2], subject: msg.Subject } : { base: null, token: null, subject: msg.Subject };
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return null;
+}
+const freshClient = () => createClient(URL_, ANON, opts);
+
+await test("send_reset refuses a malformed email", async () => {
+  assert.equal((await callFn("send_reset", { email: "not-an-email" })).status, 400);
+  assert.equal((await callFn("send_reset", {})).status, 400);
+});
+await test("send_reset answers the same for an email that isn't in the hub, and sends nothing", async () => {
+  const who = `nobody.${tag}@hub.test`;
+  const r = await callFn("send_reset", { email: who });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { ok: true });
+  assert.equal(await resetEmailTo(who, { wait: 2500 }), null, "an email was sent");
+  assert.equal(sql(`select count(*) from auth.users where email = '${who}'`), "0");
+});
+await test("send_reset sends nothing to a former board member or a person without access", async () => {
+  const gone = await makeUser("gone", "exec", { active: false });
+  resetUsers.push(gone.user.id);
+  const noAccess = ok(await admin.from("people").insert({ full_name: `NoAccess ${tag}`, email: `noaccess.${tag}@hub.test`, access: null }).select().single());
+  for (const who of [gone.email, noAccess.email]) {
+    const r = await callFn("send_reset", { email: who });
+    assert.deepEqual([r.status, r.body], [200, { ok: true }]);
+  }
+  assert.equal(await resetEmailTo(gone.email, { wait: 2500 }), null, "former board member got an email");
+  assert.equal(await resetEmailTo(noAccess.email, { wait: 500 }), null, "no-access person got an email");
+  assert.equal(sql(`select count(*) from auth.users where email = '${noAccess.email}'`), "0");
+});
+await test("first sign-in by email: makes and links the account, then the link sets a password", async () => {
+  const email = `first.${tag}@hub.test`;
+  const person = ok(await admin.from("people").insert({ full_name: `First ${tag}`, email, access: "pl" }).select().single());
+  const r = await callFn("send_reset", { email: `  ${email.toUpperCase()} ` });
+  assert.deepEqual([r.status, r.body], [200, { ok: true }]);
+  const mail = await resetEmailTo(email);
+  assert.ok(mail && mail.token, "no reset email with a #reset= link");
+  assert.match(mail.base, /\/hub\/$/, "link should open the hub");
+  const linked = ok(await admin.from("people").select("auth_user_id").eq("id", person.id).single()).auth_user_id;
+  assert.ok(linked, "account not linked");
+  resetUsers.push(linked);
+  const c = freshClient();
+  const v = await c.auth.verifyOtp({ token_hash: mail.token, type: "recovery" });
+  assert.ok(!v.error, v.error && v.error.message);
+  assert.equal(v.data.user.id, linked);
+  assert.equal(v.data.user.user_metadata.password_set, false, "first-timer should be asked to set a password");
+  ok(await c.auth.updateUser({ password: PW + "-new", data: { password_set: true } }));
+  const me = ok(await c.rpc("hub_me"));
+  assert.equal(me.id, person.id);
+  const again = freshClient();
+  ok(await again.auth.signInWithPassword({ email, password: PW + "-new" }));
+  const reuse = await freshClient().auth.verifyOtp({ token_hash: mail.token, type: "recovery" });
+  assert.ok(reuse.error, "the same link worked twice");
+});
+await test("forgot password: the link resets an existing password and the old one stops working", async () => {
+  const R = await makeUser("resetter", "pl");
+  resetUsers.push(R.user.id);
+  assert.equal((await callFn("send_reset", { email: R.email })).status, 200);
+  const mail = await resetEmailTo(R.email);
+  assert.ok(mail && mail.token, "no reset email");
+  const c = freshClient();
+  ok(await c.auth.verifyOtp({ token_hash: mail.token, type: "recovery" }));
+  ok(await c.auth.updateUser({ password: PW + "-reset", data: { password_set: true } }));
+  assert.ok((await freshClient().auth.signInWithPassword({ email: R.email, password: PW })).error, "old password still works");
+  ok(await freshClient().auth.signInWithPassword({ email: R.email, password: PW + "-reset" }));
+  const people = sql(`select count(*) from public.people where email = '${R.email}'`);
+  assert.equal(people, "1", "reset made a second hub person");
+});
+await test("send_reset doesn't move a login to an email an exec changed", async () => {
+  const R2 = await makeUser("mover", "exec");
+  resetUsers.push(R2.user.id);
+  const moved = `moved.${tag}@hub.test`;
+  ok(await admin.from("people").update({ email: moved }).eq("id", R2.person.id));
+  assert.equal((await callFn("send_reset", { email: moved })).status, 200);
+  assert.equal(await resetEmailTo(moved, { wait: 2500 }), null, "the new address got a reset email");
+  assert.equal(await resetEmailTo(R2.email, { wait: 300 }), null, "the old address got a reset email");
+  assert.equal(sql(`select email from auth.users where id = '${R2.user.id}'`), R2.email, "login email was moved");
+});
+await test("asking twice within a few minutes keeps the first email's link working", async () => {
+  const R3 = await makeUser("twice", "exec");
+  resetUsers.push(R3.user.id);
+  assert.equal((await callFn("send_reset", { email: R3.email })).status, 200);
+  const first = await resetEmailTo(R3.email);
+  assert.ok(first && first.token, "no first email");
+  assert.equal((await callFn("send_reset", { email: R3.email })).status, 200);
+  assert.equal(await resetEmailTo(R3.email, { wait: 2500 }), null, "a second email went out");
+  ok(await freshClient().auth.verifyOtp({ token_hash: first.token, type: "recovery" }));
+  // Once that link is used, asking again sends a new one right away.
+  assert.equal((await callFn("send_reset", { email: R3.email })).status, 200);
+  const next = await resetEmailTo(R3.email);
+  assert.ok(next && next.token && next.token !== first.token, "no new email after the first link was used");
+});
+await test("send_reset works right after someone uses a president's sign-in link", async () => {
+  const fresh = ok(await admin.from("people").insert({ full_name: `Linked ${tag}`, email: `linked.${tag}@hub.test`, access: "pl" }).select().single());
+  const code = (await callFn("create_invite", { person_id: fresh.id }, await tokenOf(A))).body.link.split("#invite=")[1];
+  const red = await callFn("redeem_invite", { code });
+  assert.equal(red.status, 200);
+  ok(await freshClient().auth.verifyOtp({ token_hash: red.body.token_hash, type: "email" }));
+  resetUsers.push(ok(await admin.from("people").select("auth_user_id").eq("id", fresh.id).single()).auth_user_id);
+  await new Promise((r) => setTimeout(r, 1500)); // Supabase's own limit: one email per person per second locally (60s live)
+  assert.equal((await callFn("send_reset", { email: fresh.email })).status, 200);
+  const mail = await resetEmailTo(fresh.email);
+  assert.ok(mail && mail.token, "the reset email was held back by the sign-in link");
+});
+
 // ---------- Cleanup ----------
 await admin.storage.from("decks").remove([`${projOwn.id}/${tag}.pdf`]);
 await admin.from("projects").delete().in("id", [projOwn.id, projOther.id]);
@@ -634,6 +754,7 @@ const inv = ok(await admin.from("people").select("auth_user_id").eq("id", invite
 await admin.from("people").delete().like("full_name", `%${tag}%`);
 for (const u of [A, E, P, P2, S, X, M, N]) await admin.auth.admin.deleteUser(u.user.id);
 if (inv.auth_user_id) await admin.auth.admin.deleteUser(inv.auth_user_id);
+for (const id of resetUsers) await admin.auth.admin.deleteUser(id);
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

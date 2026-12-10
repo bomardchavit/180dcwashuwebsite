@@ -20,6 +20,7 @@ function AuthFrame({ children }) {
 }
 
 export function SignIn({ notice, onSignedIn }) {
+  const [mode, setMode] = useState("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState(null);
@@ -36,11 +37,13 @@ export function SignIn({ notice, onSignedIn }) {
       await onSignedIn(session);
     } catch (err) {
       const m = (err.message || "").toLowerCase();
-      setError(m.includes("invalid login") ? "That email and password don't match. If you haven't set a password yet, use the sign-in link the president sent you." : friendlyError(err));
+      setError(m.includes("invalid login") ? "That email and password don't match. Forgot your password, or haven't set one yet? Use the link below." : friendlyError(err));
     } finally {
       setBusy(false);
     }
   };
+
+  if (mode === "forgot") return html`<${ForgotPassword} initialEmail=${email} onBack=${() => setMode("signin")} />`;
 
   return html`<${AuthFrame}>
     <h2>Sign in</h2>
@@ -58,7 +61,50 @@ export function SignIn({ notice, onSignedIn }) {
       ${error ? html`<p class="error-text" role="alert" style="margin-top:12px">${error}</p>` : null}
       <div style="margin-top:20px"><button class="btn btn--dark btn--block" type="submit" disabled=${busy}>${busy ? "Signing in…" : "Sign in"}</button></div>
     </form>
-    <p class="auth__note">First time, or forgot your password? Ask the president for a sign-in link. Links work once and last 7 days.</p>
+    <p class="auth__note"><button class="link-btn" type="button" onClick=${() => setMode("forgot")}>Forgot your password or signing in for the first time?</button></p>
+  <//>`;
+}
+
+function ForgotPassword({ initialEmail, onBack }) {
+  const [email, setEmail] = useState(initialEmail || "");
+  const [sentTo, setSentTo] = useState(null);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError(null);
+    if (!isEmail(email)) { setError("Enter your WashU email."); return; }
+    setBusy(true);
+    try {
+      await api.sendReset(email);
+      setSentTo(email.trim().toLowerCase());
+    } catch (err) {
+      setError(friendlyError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (sentTo) return html`<${AuthFrame}>
+    <h2>Check your email</h2>
+    <p class="lede" role="status">If <strong>${sentTo}</strong> has hub access, we've emailed it a link to set your password. It can take a few minutes, so check your spam folder too.</p>
+    <p class="auth__note">The link works once and expires soon. If you ask more than once, use the newest email. No email after 10 minutes? Ask the president for a sign-in link.</p>
+    <div style="margin-top:20px"><button class="btn btn--ghost btn--block" type="button" onClick=${onBack}>Back to sign in</button></div>
+  <//>`;
+
+  return html`<${AuthFrame}>
+    <h2>Set or reset your password</h2>
+    <p class="lede">Enter your WashU email and we'll email you a link to choose a password. This is also how you sign in for the first time.</p>
+    <form onSubmit=${submit} novalidate>
+      <div class="field">
+        <label for="fp-email">WashU email</label>
+        <input class="input" id="fp-email" type="email" autocomplete="username" inputmode="email" value=${email} onInput=${(e) => setEmail(e.currentTarget.value)} />
+      </div>
+      ${error ? html`<p class="error-text" role="alert" style="margin-top:12px">${error}</p>` : null}
+      <div style="margin-top:20px"><button class="btn btn--dark btn--block" type="submit" disabled=${busy}>${busy ? "Sending…" : "Email me a link"}</button></div>
+    </form>
+    <p class="auth__note"><button class="link-btn" type="button" onClick=${onBack}>Back to sign in</button></p>
   <//>`;
 }
 
@@ -71,10 +117,19 @@ export function InviteWelcome({ onContinue }) {
   <//>`;
 }
 
+export function ResetWelcome({ onContinue }) {
+  return html`<${AuthFrame}>
+    <h2>Set your password</h2>
+    <p class="lede">Continue to choose a password for the 180 DC Hub.</p>
+    <div style="margin-top:20px"><button class="btn btn--dark btn--block" type="button" onClick=${onContinue}>Continue</button></div>
+    <p class="auth__note">This link works once. If you didn't ask for it, close this page and your password stays the same.</p>
+  <//>`;
+}
+
 export function Redeeming() {
   return html`<${AuthFrame}>
     <h2>Signing you in…</h2>
-    <p class="lede" aria-busy="true">Checking your sign-in link.</p>
+    <p class="lede" aria-busy="true">Checking your link.</p>
   <//>`;
 }
 
@@ -118,10 +173,12 @@ export function PasswordForm({ onDone, submitLabel = "Save password" }) {
   </form>`;
 }
 
-export function SetPassword({ onDone }) {
+export function SetPassword({ onDone, reset = false }) {
+  const ctx = useApp();
   return html`<${AuthFrame}>
-    <h2>Welcome! Set a password</h2>
-    <p class="lede">Your sign-in link only works once, so set a password to sign in next time, on any device.</p>
+    <h2>${reset ? "Choose a new password" : "Welcome! Set a password"}</h2>
+    <p class="lede">${reset ? "Your old password stops working once you save this one." : "Your link only works once, so set a password to sign in next time, on any device."}</p>
+    ${ctx ? html`<p class="auth__account">For <strong>${ctx.me.full_name}</strong> (${ctx.me.email}). Not you? <button class="link-btn" type="button" onClick=${() => api.signOut()}>Sign out</button></p>` : null}
     <${PasswordForm} onDone=${onDone} submitLabel="Save and open the hub" />
   <//>`;
 }
