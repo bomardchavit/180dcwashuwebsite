@@ -1,0 +1,25 @@
+# Backup for the daily Vercel cron (api/hub-keepalive.js): pings the Exec Hub's Supabase project
+# every 3 days so the free plan never pauses it. GitHub turns scheduled workflows off after 60 days
+# with no commits, which is why the Vercel cron is the main one.
+name: Exec Hub keep-alive
+on:
+  schedule:
+    - cron: "41 13 */3 * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: hub/js/config.js
+          sparse-checkout-cone-mode: false
+      - name: Ping the database
+        run: |
+          URL=$(sed -n '/const PROD/,/};/s/.*url: "\(.*\)".*/\1/p' hub/js/config.js)
+          KEY=$(sed -n '/const PROD/,/};/s/.*key: "\(.*\)".*/\1/p' hub/js/config.js)
+          curl -fsS --retry 3 -X POST "$URL/rest/v1/rpc/hub_ping" \
+            -H "apikey: $KEY" -H "Content-Type: application/json" -d '{}'

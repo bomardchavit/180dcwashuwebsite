@@ -1,0 +1,14 @@
+.vercel
+.env*
+node_modules/
+supabase/.branches
+supabase/.temp
+supabase/seed_private/
+.hub-private/
+.claude/
+
+# Club spreadsheets (rosters) stay local
+*.xlsx
+*.xls
+seed.sql
+supabase/seed.sql

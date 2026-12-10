@@ -1,0 +1,16 @@
+supabase/
+.github/
+tests/
+package.json
+package-lock.json
+node_modules/
+.gitignore
+.vercelignore
+.hub-private/
+.claude/
+.vercel/
+.env*
+*.xlsx
+*.xls
+README.md
+seed.sql

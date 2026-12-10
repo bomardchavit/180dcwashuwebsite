@@ -1,0 +1,8 @@
+{
+  "name": "hub-tests",
+  "private": true,
+  "type": "module",
+  "description": "Access-rule tests for the Exec Hub. Local Supabase stack only.",
+  "scripts": { "test": "node hub_rls.test.mjs" },
+  "dependencies": { "@supabase/supabase-js": "2.120.0" }
+}

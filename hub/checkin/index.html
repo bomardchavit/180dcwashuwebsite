@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>GBM check-in · 180 DC WashU</title>
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#243617">
+  <link rel="icon" type="image/x-icon" href="/assets/images/favicon-light.ico" media="(prefers-color-scheme: light)">
+  <link rel="icon" type="image/x-icon" href="/assets/images/favicon-dark.ico" media="(prefers-color-scheme: dark)">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400..800&amp;display=swap">
+  <link rel="stylesheet" href="/hub/hub.css">
+  <script type="module" src="/hub/js/checkin.js"></script>
+</head>
+<body>
+  <main class="checkin-page">
+    <div class="checkin-card">
+      <a class="logo" href="/"><img src="/assets/images/logo-globe.webp" alt="" width="28" height="29"><span>180 DC <small>WashU</small></span></a>
+      <div id="checkin-form-view">
+        <h1>GBM check-in</h1>
+        <p class="muted">Enter the code on the screen and your WashU email.</p>
+        <form id="checkin-form" novalidate style="margin-top:20px">
+          <div class="field">
+            <label for="ci-code">Code</label>
+            <input class="input" id="ci-code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="6" inputmode="text" style="letter-spacing:0.2em;font-weight:700;text-transform:uppercase">
+          </div>
+          <div class="field">
+            <label for="ci-email">WashU email</label>
+            <input class="input" id="ci-email" name="email" type="email" autocomplete="email" inputmode="email" placeholder="you@wustl.edu">
+          </div>
+          <p class="error-text" id="ci-error" role="alert" style="margin-top:12px" hidden></p>
+          <button class="btn btn--dark btn--block" type="submit" id="ci-submit" style="margin-top:20px">Check in</button>
+        </form>
+      </div>
+      <div id="checkin-done-view" class="checkin-done" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5 11 15.5 16.5 9.5"/></svg>
+        <h1 id="ci-done-title" tabindex="-1" style="margin-top:0">Thanks for coming!</h1>
+        <p class="muted" id="ci-done-text"></p>
+        <button class="btn btn--ghost btn--block" type="button" id="ci-again" style="margin-top:20px">Wrong email? Check in again</button>
+      </div>
+    </div>
+  </main>
+  <noscript><p style="padding:24px">Check-in needs JavaScript.</p></noscript>
+</body>
+</html>
