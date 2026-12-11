@@ -5,6 +5,7 @@ import { useApp, useData, useTitle } from "../state.js";
 import { Loading, Banner, Avatar, Health, Empty } from "../ui.js";
 import { Icon } from "../icons.js";
 import { Sparkline } from "../charts.js";
+import { CountUp } from "../motion.js";
 import { CHECKIN_STAGES, STAGE_LABEL } from "../domain.js";
 import { todayISO, weekStart, addDays, relDue, fmtLong, fmtTs, fmtShort, fmtTime, daysBetween, firstName, pct, tsDayISO, TZ } from "../util.js";
 
@@ -86,27 +87,27 @@ function BoardHome() {
     <div class="grid grid--4" style="margin-bottom:16px">
       <a class="card stat" href="#/tasks?who=me" style="text-decoration:none;color:inherit">
         <div class="stat__label">Your open tasks</div>
-        <div class="stat__value num">${myOpen.length}</div>
+        <div class="stat__value num"><${CountUp} value=${myOpen.length} /></div>
         <div class="stat__sub" style=${myLate.length ? "color:var(--bad);font-weight:650" : ""}>${myLate.length ? `${myLate.length} overdue` : myWeek.length ? `${myWeek.length} due this week` : "Nothing due this week"}</div>
       </a>
       <a class="card stat" href="#/tasks" style="text-decoration:none;color:inherit">
         <div class="stat__label">Board, this week</div>
-        <div class="stat__value num">${boardWeek.length}</div>
+        <div class="stat__value num"><${CountUp} value=${boardWeek.length} /></div>
         <div class="stat__sub">${boardLate ? `${boardLate} overdue across the board` : "open tasks due by Sunday"}</div>
       </a>
       <a class="card stat" href="#/projects" style="text-decoration:none;color:inherit">
         <div class="stat__label">Projects running</div>
-        <div class="stat__value num">${running.length}</div>
+        <div class="stat__value num"><${CountUp} value=${running.length} /></div>
         <div class="stat__sub">${running.length ? (stale.length ? `${stale.length} need a check-in` : "All checked in this week") : `${data.projects.length} in the pipeline`}</div>
       </a>
       ${ctx.isExec ? html`<a class="card stat" href="#/turnout" style="text-decoration:none;color:inherit">
         <div class="stat__label">Last GBM turnout</div>
-        <div class="stat__value num">${lastGbm ? html`${lastGbm.present_count}${lastGbm.roster_size ? html`<span class="muted" style="font-size:1rem;font-weight:600"> / ${lastGbm.roster_size}</span>` : null}` : "–"}</div>
+        <div class="stat__value num">${lastGbm ? html`<${CountUp} value=${lastGbm.present_count} />${lastGbm.roster_size ? html`<span class="muted" style="font-size:1rem;font-weight:600"> / ${lastGbm.roster_size}</span>` : null}` : "–"}</div>
         <div class="stat__sub row" style="justify-content:space-between">${lastGbm ? `${fmtShort(tsDayISO(lastGbm.starts_at))}${lastGbm.roster_size ? ` · ${pct(lastGbm.present_count, lastGbm.roster_size)}%` : ""}` : "No GBMs marked yet"}
           <${Sparkline} values=${marked.map((e) => e.present_count)} width=${70} height=${24} label="Turnout trend this term" /></div>
       </a>` : html`<a class="card stat" href="#/projects" style="text-decoration:none;color:inherit">
         <div class="stat__label">Your projects</div>
-        <div class="stat__value num">${myProjects.length}</div>
+        <div class="stat__value num"><${CountUp} value=${myProjects.length} /></div>
         <div class="stat__sub">${myProjects.filter((p) => stale.includes(p)).length ? "Check-in due this week" : "Up to date"}</div>
       </a>`}
     </div>
@@ -192,13 +193,13 @@ function MemberHome() {
 
     ${att ? html`<div class="grid grid--3" style="margin-bottom:16px">
       <div class="card stat"><div class="stat__label">GBMs attended</div>
-        <div class="stat__value num">${att.present}<span class="muted" style="font-size:1rem;font-weight:600"> / ${att.required}</span></div>
+        <div class="stat__value num"><${CountUp} value=${att.present} /><span class="muted" style="font-size:1rem;font-weight:600"> / ${att.required}</span></div>
         <div class="stat__sub">${att.required ? `${pct(att.present, att.required)}% this term` : "Nothing has counted yet this term"}</div></div>
       <div class="card stat"><div class="stat__label">Excused absences</div>
-        <div class="stat__value num">${att.excused}<span class="muted" style="font-size:1rem;font-weight:600"> of ${att.excused_allowed}</span></div>
+        <div class="stat__value num"><${CountUp} value=${att.excused} /><span class="muted" style="font-size:1rem;font-weight:600"> of ${att.excused_allowed}</span></div>
         <div class="stat__sub" style=${att.excused > att.excused_allowed ? "color:var(--bad);font-weight:650" : ""}>${att.excused > att.excused_allowed ? "Over the limit" : `${att.excused_allowed - att.excused} left this term`}</div></div>
       <div class="card stat"><div class="stat__label">Unexcused absences</div>
-        <div class="stat__value num" style=${att.unexcused ? "color:var(--bad)" : ""}>${att.unexcused}</div>
+        <div class="stat__value num" style=${att.unexcused ? "color:var(--bad)" : ""}><${CountUp} value=${att.unexcused} /></div>
         <div class="stat__sub">${att.unexcused ? "Tell an exec before a GBM you'll miss" : "None so far"}</div></div>
     </div>` : html`<div style="margin-bottom:16px"><${Banner} tone="info">Your attendance shows here once you're on this term's roster.<//></div>`}
 

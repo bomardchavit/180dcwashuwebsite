@@ -1,7 +1,7 @@
 // 180 DC Hub entry: sign-in flow, app shell and routes.
 import { html, render, useEffect, useState, useMemo, useCallback, useErrorBoundary, useRef } from "../vendor/preact-htm.module.js";
 import * as api from "./api.js";
-import { Ctx, useApp, useRoute, navigate } from "./state.js";
+import { Ctx, useApp, useRoute, navigate, parseHash } from "./state.js";
 import { Toasts, ConfirmHost, Avatar, Loading, Empty, toastError } from "./ui.js";
 import { Icon } from "./icons.js";
 import { ACCESS } from "./domain.js";
@@ -15,12 +15,24 @@ import { PeoplePage } from "./pages/people.js";
 import { TimelinePage } from "./pages/timeline.js";
 import { AccountPage } from "./pages/account.js";
 import { DirectoryPage } from "./pages/directory.js";
+import { Welcome } from "./pages/welcome.js";
+import { startReveal, pageEnter, installPointerFx, useGlider, motionPref, setMotionPref } from "./motion.js";
+
+setMotionPref(motionPref());
+installPointerFx();
 
 // Links from the president (#invite=CODE) and from reset emails (#reset=TOKEN) leave the address bar right
 // away and wait in this tab's session storage until the person presses Continue. Using them only on a click
 // means email link scanners that open pages can't use them up.
 const LINK_KEY = "hub.link";
 const LINK_RE = /(?:^#|[&?])(invite|reset)=([A-Za-z0-9_-]+)/;
+// Where the person is now, with the query (#/tasks?who=me), so the welcome can bring them back to it.
+function here() {
+  const { path, query } = parseHash();
+  const qs = query.toString();
+  return path + (qs ? "?" + qs : "");
+}
+
 function clearHash() {
   history.replaceState(null, "", location.pathname + "#/");
 }
@@ -68,7 +80,11 @@ function App() {
   const [overdue, setOverdue] = useState(0);
   const [link, setLink] = useState(null);
   const [pwMode, setPwMode] = useState("first");
+  const [welcome, setWelcome] = useState(null); // null, or { replay, landing }
   const redeeming = useRef(false);
+  // First sign-in (or any sign-in until they finish or skip it): the welcome steps. Older databases don't
+  // send "onboarded", which counts as done.
+  const needsWelcome = (me) => me && me.onboarded === false;
 
   // newPassword: they came from a reset email, so they choose a new password before the hub opens.
   const loadProfile = useCallback(async (session, { newPassword = false } = {}) => {
@@ -79,6 +95,7 @@ function App() {
     setBoot({ me, session, ...data, term });
     const firstTime = session.user.user_metadata && session.user.user_metadata.password_set === false;
     setPwMode(firstTime ? "first" : "reset");
+    if (!(firstTime || newPassword) && needsWelcome(me)) setWelcome({ replay: false, landing: here() });
     setPhase(firstTime || newPassword ? "setpw" : "ready");
   }, []);
 
@@ -102,7 +119,7 @@ function App() {
           if (session) await loadProfile(session); else setPhase("signin");
         }
         sub = api.onAuthChange((event) => {
-          if (event === "SIGNED_OUT" && !redeeming.current) { setBoot(null); setPhase("signin"); }
+          if (event === "SIGNED_OUT" && !redeeming.current) { setBoot(null); setWelcome(null); setPhase("signin"); }
         });
       } catch (e) {
         console.error(e);
@@ -155,8 +172,17 @@ function App() {
       refreshMe,
       refreshCounts,
       overdue,
+      openWelcome: () => setWelcome({ replay: true, landing: here() }),
     };
   }, [boot, overdue, reloadBoot, refreshMe, refreshCounts]);
+
+  const exitWelcome = (path) => {
+    const w = welcome;
+    setWelcome(null);
+    refreshMe();
+    const back = w && w.landing ? w.landing : "/";
+    navigate(path && path !== "/" ? path : back, { replace: true });
+  };
 
   const redeem = async () => {
     const isReset = link.kind === "reset" || link.kind === "tokens";
@@ -185,14 +211,18 @@ function App() {
   };
 
   let body;
-  if (phase === "boot") body = html`<div class="boot" aria-busy="true"><div class="boot__dot"></div><span class="sr-only">Loading the hub</span></div>`;
+  if (phase === "boot") body = html`<div class="boot" aria-busy="true"><div class="boot__logo"><img src="/assets/images/logo-globe.webp" alt="" width="44" height="46" /></div><span class="sr-only">Loading the hub</span></div>`;
   else if (phase === "invite") body = html`<${InviteWelcome} onContinue=${redeem} />`;
   else if (phase === "reset") body = html`<${ResetWelcome} onContinue=${redeem} />`;
   else if (phase === "redeem") body = html`<${Redeeming} />`;
   else if (phase === "signin") body = html`<${SignIn} notice=${notice} onSignedIn=${onSignedIn} />`;
   else if (phase === "nolink") body = html`<${NotLinked} />`;
-  else if (phase === "setpw") body = html`<${Ctx.Provider} value=${ctx}><${SetPassword} reset=${pwMode === "reset"} onDone=${() => setPhase("ready")} /><//>`;
+  else if (phase === "setpw") body = html`<${Ctx.Provider} value=${ctx}><${SetPassword} reset=${pwMode === "reset"} onDone=${() => {
+    if (needsWelcome(boot && boot.me)) setWelcome({ replay: false, landing: "/" });
+    setPhase("ready");
+  }} /><//>`;
   else if (phase === "error") body = html`<div class="boot"><${Empty} title="The hub couldn't start">${notice || "Refresh the page to try again."}<//></div>`;
+  else if (welcome) body = html`<${Ctx.Provider} value=${ctx}><${Welcome} replay=${welcome.replay} onExit=${exitWelcome} /><//>`;
   else body = html`<${Ctx.Provider} value=${ctx}><${Shell} /><//>`;
 
   return html`${body}<${Toasts} /><${ConfirmHost} />`;
@@ -222,17 +252,23 @@ function Shell() {
   const items = navFor(ctx);
   const signOut = async () => { await api.signOut(); };
 
+  const [navBox, glide] = useGlider('.side__link[aria-current="page"]', [section, items.length]);
+  const [tabBox, tabGlide] = useGlider('a[aria-current="page"]', [section, items.length], "x");
+
   useEffect(() => { window.scrollTo(0, 0); }, [route.path]);
   useEffect(() => {
     const main = document.getElementById("main");
     if (main) main.focus({ preventScroll: true });
   }, [section]);
+  useEffect(() => { startReveal(document.getElementById("main")); }, []);
+  useEffect(() => { pageEnter(document.getElementById("main")); }, [route.path]);
 
   return html`<div class="shell">
     <a class="skip-link" href="#main" onClick=${(e) => { e.preventDefault(); document.getElementById("main").focus(); }}>Skip to content</a>
     <aside class="side" aria-label="Hub navigation">
       <a class="logo" href="#/"><img src="/assets/images/logo-globe.webp" alt="" width="28" height="29" /><span>180 DC <small>Hub</small></span></a>
-      <nav class="side__nav">
+      <nav class="side__nav" ref=${navBox}>
+        <span class="side__glider" aria-hidden="true" style=${glide}></span>
         ${items.map((it) => html`<a key=${it.href} class="side__link" href=${"#" + it.href} aria-current=${section === it.href ? "page" : null}>
           <${Icon} name=${it.icon} /><span>${it.label}</span>
           ${it.count ? html`<span class="side__count" aria-label=${`${it.count} of your tasks overdue`}>${it.count}</span>` : null}
@@ -254,7 +290,8 @@ function Shell() {
     <main class="main" id="main" tabindex="-1">
       <${Boundary} resetKey=${route.path}><${Routes} route=${route} /><//>
     </main>
-    <nav class="tabs-bottom" style=${`--n:${items.length}`} aria-label="Hub navigation">
+    <nav class="tabs-bottom" style=${`--n:${items.length}`} aria-label="Hub navigation" ref=${tabBox}>
+      <span class="tabs-bottom__glider" aria-hidden="true" style=${tabGlide}></span>
       ${items.map((it) => html`<a key=${it.href} href=${"#" + it.href} aria-current=${section === it.href ? "page" : null}><${Icon} name=${it.icon} /><span>${it.label}${it.count ? ` (${it.count})` : ""}</span></a>`)}
     </nav>
   </div>`;

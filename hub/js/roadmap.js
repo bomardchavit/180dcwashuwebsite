@@ -152,7 +152,7 @@ export function Roadmap({ items, term, today, onPick }) {
           <text x=${padL - 12} y=${ln.top + ln.height / 2 + 4} text-anchor="end" class="roadmap__lane">${ln.label}</text>
         </g>`)}
         ${showToday ? html`<g aria-hidden="true">
-          <line x1=${x(today)} x2=${x(today)} y1=${padT - 6} y2=${plotBottom + 6} stroke="var(--ink)" stroke-width="1.5" />
+          <line class="roadmap__todayline" pathLength="1" x1=${x(today)} x2=${x(today)} y1=${padT - 6} y2=${plotBottom + 6} stroke="var(--ink)" stroke-width="1.5" />
           <text x=${Math.min(Math.max(x(today), padL + 18), W - padR - 18)} y=${plotBottom + 20} text-anchor="middle" class="roadmap__today">Today</text>
         </g>` : null}
         ${lanes.map((ln) => ln.marks.map((m) => {
@@ -160,7 +160,7 @@ export function Roadmap({ items, term, today, onPick }) {
           const s = markStyle(m.r, past);
           const isNext = next && m.r === next;
           const label = describe(m.r);
-          return html`<g key=${m.r.item_type + m.r.id} class="roadmap__mark" tabindex="0" role="button" aria-label=${label}
+          return html`<g key=${m.r.item_type + m.r.id} class="roadmap__mark" tabindex="0" role="button" aria-label=${label} style=${`--d:${Math.round(((m.cx - padL) / plotW) * 900)}ms`}
             onPointerEnter=${() => show(m)} onPointerLeave=${() => setTip(null)} onFocus=${() => show(m)} onBlur=${() => setTip(null)}
             onClick=${() => pick(m)} onKeyDown=${(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(m); } }}>
             <circle cx=${m.cx} cy=${m.cy} r="12" fill="transparent" />

@@ -4,6 +4,7 @@ import * as api from "../api.js";
 import { useApp, useData, setQuery, useTitle } from "../state.js";
 import { Drawer, Empty, Loading, Banner, Avatar, PersonChip, Seg, toast, toastError, confirmDialog, useBusy } from "../ui.js";
 import { Icon } from "../icons.js";
+import { burstAt } from "../motion.js";
 import { TASK_STATUS, TASK_STATUS_LABEL, CATEGORIES, AUDIENCES, AUDIENCE_LABEL, MEMBER_ACCESS } from "../domain.js";
 import { todayISO, weekStart, addDays, fmtRange, fmtDay, relDue, safeUrl, byKey, groupBy } from "../util.js";
 
@@ -146,7 +147,7 @@ function TaskRow({ task, ctx, today, onOpen, onToggle }) {
   const link = safeUrl(task.link_url || "");
   return html`<li class=${cls}>
     <button class="task__check" type="button" aria-pressed=${String(done)} disabled=${!ctx.isExec}
-      aria-label=${done ? `Mark "${task.title}" not done` : `Mark "${task.title}" done`} onClick=${() => onToggle(task)}>
+      aria-label=${done ? `Mark "${task.title}" not done` : `Mark "${task.title}" done`} onClick=${(e) => { if (!done) burstAt(e.currentTarget); onToggle(task); }}>
       <${Icon} name="check" />
     </button>
     <div class="task__main" role="button" tabindex="0" onClick=${() => onOpen(task)} onKeyDown=${(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(task); } }}>

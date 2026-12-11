@@ -2,12 +2,13 @@
 import { html, useState, useEffect, useRef } from "../../vendor/preact-htm.module.js";
 import * as api from "../api.js";
 import { useApp, useTitle, useData } from "../state.js";
-import { Avatar, Loading, Banner, toast, toastError, confirmDialog, useBusy } from "../ui.js";
+import { Loading, Banner, Seg, useBusy } from "../ui.js";
 import { Icon } from "../icons.js";
 import { PasswordForm } from "./auth.js";
 import { ACCESS } from "../domain.js";
-import { squareImage, forgetAvatar } from "../avatars.js";
 import { ProfileCard, THEMES, cleanLinkedIn } from "../profile.js";
+import { usePhotoFlow, PhotoControls } from "../photo.js";
+import { motionPref, setMotionPref } from "../motion.js";
 
 const FIELDS = ["pronouns", "headline", "major", "class_year", "hometown", "linkedin_url", "bio", "theme", "interests"];
 const blank = (p) => ({
@@ -35,8 +36,21 @@ export function AccountPage() {
       <section class="card"><div class="card__head"><h2>Change password</h2></div><div class="card__body">
         <${PasswordForm} />
       </div></section>
+      <${Preferences} />
     </div>
   </div>`;
+}
+
+function Preferences() {
+  const ctx = useApp();
+  const [motion, setMotion] = useState(motionPref);
+  return html`<section class="card"><div class="card__head"><h2>Animations and welcome</h2></div><div class="card__body">
+    <p class="small muted" style="margin-bottom:10px">Turn animations off if motion bothers you. If your device is set to reduce motion, they stay off.</p>
+    <${Seg} label="Animations" value=${motion} onChange=${(v) => { setMotion(v); setMotionPref(v); }}
+      options=${[{ value: "on", label: "Animations on" }, { value: "off", label: "Animations off" }]} />
+    <p class="small muted" style="margin:16px 0 10px">Missed something when you first signed in? Go through the welcome steps again.</p>
+    <button class="btn btn--ghost btn--sm" type="button" onClick=${ctx.openWelcome}><${Icon} name="sparkle" />Replay the welcome</button>
+  </div></section>`;
 }
 
 function Editor({ me, onSaved }) {
@@ -46,9 +60,21 @@ function Editor({ me, onSaved }) {
   const [photo, setPhoto] = useState(me.avatar_path || null);
   const [err, setErr] = useState(null);
   const [busy, run] = useBusy();
-  const [photoBusy, setPhotoBusy] = useState(false);
-  const fileRef = useRef(null);
-  useEffect(() => { const b = blank(me); setF(b); setSaved(b); setPhoto(me.avatar_path || null); }, [me.id]);
+  // The original and its framing (only the signed-in profile has them, not the Directory row), kept here
+  // so Adjust right after a save uses what was just saved.
+  const fromMe = () => ({ src: ctx.me.avatar_src_path || null, crop: ctx.me.avatar_crop || null });
+  const [pic, setPic] = useState(fromMe);
+  useEffect(() => { const b = blank(me); setF(b); setSaved(b); setPhoto(me.avatar_path || null); setPic(fromMe()); }, [me.id]);
+  // The signed-in profile can be out of date (a photo changed on another device): fetch it again, and take
+  // its original once it matches the photo shown here.
+  useEffect(() => { ctx.refreshMe(); }, []);
+  useEffect(() => { if ((ctx.me.avatar_path || null) === photo) setPic(fromMe()); }, [ctx.me.avatar_path, ctx.me.avatar_src_path, ctx.me.avatar_crop]);
+  const flow = usePhotoFlow({
+    kind: "people", id: me.id,
+    current: { avatar_path: photo, avatar_src_path: pic.src, avatar_crop: pic.crop },
+    persist: (patch) => api.updateMyProfile(patch),
+    onDone: (patch) => { setPhoto(patch.avatar_path || null); setPic({ src: patch.avatar_src_path || null, crop: patch.avatar_crop || null }); ctx.refreshMe(); },
+  });
 
   const set = (k) => (e) => setF({ ...f, [k]: e.currentTarget.value });
   const dirty = FIELDS.some((k) => JSON.stringify(f[k]) !== JSON.stringify(saved[k]));
@@ -80,52 +106,10 @@ function Editor({ me, onSaved }) {
     }
   };
 
-  const pickPhoto = async (e) => {
-    const file = e.currentTarget.files && e.currentTarget.files[0];
-    e.currentTarget.value = "";
-    if (!file) return;
-    setPhotoBusy(true);
-    const old = photo;
-    try {
-      const blob = await squareImage(file);
-      const path = await api.uploadAvatar("people", me.id, blob);
-      await api.updateMyProfile({ avatar_path: path });
-      setPhoto(path);
-      if (old) { forgetAvatar(old); api.removeAvatarFile(old).catch(() => {}); }
-      await ctx.refreshMe();
-      toast("Photo updated.");
-    } catch (x) { toastError(x, "Your photo didn't upload. Try a JPG or PNG under 15 MB."); }
-    setPhotoBusy(false);
-  };
-  const removePhoto = async () => {
-    if (!(await confirmDialog({ title: "Remove your photo?", body: "Your initials show instead.", confirmLabel: "Remove" }))) return;
-    setPhotoBusy(true);
-    const old = photo;
-    try {
-      await api.updateMyProfile({ avatar_path: "" });
-      setPhoto(null);
-      forgetAvatar(old);
-      api.removeAvatarFile(old).catch(() => {});
-      await ctx.refreshMe();
-      toast("Photo removed.");
-    } catch (x) { toastError(x); }
-    setPhotoBusy(false);
-  };
-
   return html`<div class="profile-edit">
     <section class="card"><div class="card__head"><h2>Edit profile</h2></div><div class="card__body">
       <form id="profile-form" onSubmit=${save} novalidate>
-        <div class="photo-pick">
-          <${Avatar} name=${me.full_name} path=${photo} size="lg" />
-          <div class="stack" style="gap:6px">
-            <div class="row">
-              <button class="btn btn--ghost btn--sm" type="button" disabled=${photoBusy} onClick=${() => fileRef.current && fileRef.current.click()}><${Icon} name="upload" />${photoBusy ? "Working…" : photo ? "Change photo" : "Add a photo"}</button>
-              ${photo ? html`<button class="btn btn--quiet btn--sm" type="button" disabled=${photoBusy} onClick=${removePhoto}>Remove</button>` : null}
-            </div>
-            <span class="xs muted">We crop it to a square around the center. JPG, PNG or WebP.</span>
-          </div>
-          <input ref=${fileRef} class="sr-only" type="file" accept="image/jpeg,image/png,image/webp" aria-label="Choose a profile photo" tabindex="-1" onChange=${pickPhoto} />
-        </div>
+        <${PhotoControls} flow=${flow} name=${me.full_name} path=${photo} />
 
         <div class="field-row" style="margin-top:18px">
           <div class="field"><label for="pf-pronouns">Pronouns <span class="muted">(optional)</span></label><input class="input" id="pf-pronouns" placeholder="she/her" value=${f.pronouns} onInput=${set("pronouns")} maxlength="40" /></div>
@@ -161,7 +145,7 @@ function Editor({ me, onSaved }) {
 }
 
 // Up to 8 short interests. Enter or comma adds one; Backspace in an empty box removes the last.
-function Tags({ value, onChange }) {
+export function Tags({ value, onChange, id = "pf-tags", label = "Interests" }) {
   const [draft, setDraft] = useState("");
   const [msg, setMsg] = useState("");
   const add = () => {
@@ -177,10 +161,10 @@ function Tags({ value, onChange }) {
     if (e.key === "Enter" || e.key === ",") { e.preventDefault(); add(); }
     else if (e.key === "Backspace" && !draft && value.length) onChange(value.slice(0, -1));
   };
-  return html`<div class="field"><label for="pf-tags">Interests</label>
+  return html`<div class="field"><label for=${id}>${label}</label>
     <div class="tags-input">
       ${value.map((t, i) => html`<span class="tag" key=${t}>${t}<button type="button" aria-label=${"Remove " + t} onClick=${() => onChange(value.filter((_, j) => j !== i))}><${Icon} name="x" size=${12} /></button></span>`)}
-      <input id="pf-tags" class="tags-input__box" placeholder=${value.length ? "Add another" : "Healthcare, tennis, startups"} value=${draft} maxlength="30"
+      <input id=${id} class="tags-input__box" placeholder=${value.length ? "Add another" : "Healthcare, tennis, startups"} value=${draft} maxlength="30"
         onInput=${(e) => setDraft(e.currentTarget.value)} onKeyDown=${onKey} onBlur=${add} />
     </div>
     <span class="hint" aria-live="polite">${msg || "Press Enter after each one. Up to 8."}</span>

@@ -281,15 +281,22 @@ export async function updateMyProfile(patch) {
 }
 // Photos live in the private "avatars" bucket: people/<person id>/ or alumni/<alumni id>/. Each upload gets a
 // new name, so a cached link never shows an old photo.
-export async function uploadAvatar(kind, id, blob) {
+export async function uploadAvatar(kind, id, blob, prefix = "") {
   const ext = blob.type === "image/webp" ? "webp" : blob.type === "image/png" ? "png" : "jpg";
-  const path = `${kind}/${id}/${Date.now()}.${ext}`;
+  const path = `${kind}/${id}/${prefix}${Date.now()}.${ext}`;
   must(await sb().storage.from("avatars").upload(path, blob, { contentType: blob.type, upsert: false }));
   return path;
 }
 export async function removeAvatarFile(path) {
   if (!path) return;
   must(await sb().storage.from("avatars").remove([path]));
+}
+export async function downloadAvatar(path) {
+  return must(await sb().storage.from("avatars").download(path));
+}
+// Marks the first-login welcome as done (finished or skipped).
+export async function finishWelcome() {
+  return must(await sb().rpc("hub_update_my_profile", { p: { onboarded: true } }));
 }
 
 // ---------------- Alumni ----------------

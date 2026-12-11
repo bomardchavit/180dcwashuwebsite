@@ -3,6 +3,7 @@ import { html, useEffect, useRef, useState } from "../vendor/preact-htm.module.j
 import { Icon } from "./icons.js";
 import { initials } from "./util.js";
 import { useAvatarUrl } from "./avatars.js";
+import { useGlider, onImgLoad, motionOn } from "./motion.js";
 
 // ---------- Toasts ----------
 let toastListeners = new Set();
@@ -12,9 +13,10 @@ function emitToasts() { for (const fn of toastListeners) fn(toasts); }
 
 export function toast(message, opts = {}) {
   const id = ++toastSeq;
-  toasts = [...toasts, { id, message, tone: opts.tone || "", action: opts.action || null }];
+  const ms = opts.ms || (opts.action ? 6000 : 3200);
+  toasts = [...toasts, { id, message, tone: opts.tone || "", action: opts.action || null, ms }];
   emitToasts();
-  setTimeout(() => dismissToast(id), opts.ms || (opts.action ? 6000 : 3200));
+  setTimeout(() => dismissToast(id), ms);
   return id;
 }
 export function toastError(err, fallback = "Something went wrong. Try again.") {
@@ -22,7 +24,15 @@ export function toastError(err, fallback = "Something went wrong. Try again.") {
   console.error(err);
   return toast(msg, { tone: "bad", ms: 6000 });
 }
-export function dismissToast(id) { toasts = toasts.filter((t) => t.id !== id); emitToasts(); }
+// Toasts slide out for a moment before they go (instantly when motion is off).
+export function dismissToast(id) {
+  const t = toasts.find((x) => x.id === id);
+  if (!t || t.leaving) return;
+  if (!motionOn()) { toasts = toasts.filter((x) => x.id !== id); emitToasts(); return; }
+  toasts = toasts.map((x) => (x.id === id ? { ...x, leaving: true } : x));
+  emitToasts();
+  setTimeout(() => { toasts = toasts.filter((x) => x.id !== id); emitToasts(); }, 220);
+}
 
 export function friendlyError(err, fallback = "Something went wrong. Try again.") {
   if (!err) return fallback;
@@ -39,7 +49,7 @@ export function Toasts() {
   const [list, setList] = useState(toasts);
   useEffect(() => { toastListeners.add(setList); return () => toastListeners.delete(setList); }, []);
   return html`<div class="toasts" role="status" aria-live="polite">
-    ${list.map((t) => html`<div class=${"toast" + (t.tone === "bad" ? " toast--bad" : "")} key=${t.id}>
+    ${list.map((t) => html`<div class=${"toast" + (t.tone === "bad" ? " toast--bad" : "") + (t.leaving ? " toast--leaving" : "")} key=${t.id} style=${`--ms:${t.ms}ms`}>
       <span>${t.message}</span>
       ${t.action ? html`<button type="button" onClick=${() => { t.action.run(); dismissToast(t.id); }}>${t.action.label}</button>` : null}
     </div>`)}
@@ -48,14 +58,26 @@ export function Toasts() {
 
 // ---------- Focus handling for overlays ----------
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+// Open overlays, newest last. Only the top one answers Escape and keeps Tab inside, so closing a dialog
+// opened from a drawer (the photo cropper, a confirm) leaves the drawer open.
+const overlayStack = [];
+// The page's own scroll setting, saved when the first overlay opens and put back when the last one closes
+// (in whatever order they unmount: a drawer and the dialog inside it can go in the same render).
+let pageOverflow = "";
 function useOverlay(ref, onClose) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
+    const token = {};
+    if (!overlayStack.length) pageOverflow = document.body.style.overflow;
+    overlayStack.push(token);
     const prev = document.activeElement;
     const el = ref.current;
     const first = el && (el.querySelector("[data-autofocus]") || el.querySelector(FOCUSABLE));
     if (first) setTimeout(() => first.focus(), 30);
     const onKey = (e) => {
-      if (e.key === "Escape") { e.stopPropagation(); onClose(); return; }
+      if (overlayStack[overlayStack.length - 1] !== token) return;
+      if (e.key === "Escape") { e.stopPropagation(); closeRef.current(); return; }
       if (e.key === "Tab" && el) {
         const items = [...el.querySelectorAll(FOCUSABLE)].filter((n) => n.offsetParent !== null);
         if (!items.length) return;
@@ -65,25 +87,48 @@ function useOverlay(ref, onClose) {
       }
     };
     document.addEventListener("keydown", onKey, true);
-    const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
+      const i = overlayStack.indexOf(token);
+      if (i >= 0) overlayStack.splice(i, 1);
       document.removeEventListener("keydown", onKey, true);
-      document.body.style.overflow = prevOverflow;
-      if (prev && prev.focus) prev.focus();
+      if (!overlayStack.length) document.body.style.overflow = pageOverflow;
+      if (prev && prev.focus && prev.isConnected) prev.focus();
     };
   }, []);
 }
 
+// Closing from the overlay, Escape or the X plays a short exit first (skipped when motion is off).
+// If the parent keeps the panel open (it asked "discard changes?" and the answer was no), it comes back.
+function useExit(onClose, ms = 200) {
+  const [leaving, setLeaving] = useState(false);
+  const busy = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => () => { alive.current = false; }, []);
+  const close = () => {
+    if (busy.current) return;
+    if (!motionOn()) { onClose(); return; }
+    busy.current = true;
+    setLeaving(true);
+    setTimeout(async () => {
+      try { await onClose(); } finally {
+        setTimeout(() => { if (alive.current) { busy.current = false; setLeaving(false); } }, 60);
+      }
+    }, ms);
+  };
+  return [leaving, close];
+}
+
 export function Drawer({ title, subtitle, onClose, children, footer, labelId = "drawer-title" }) {
   const ref = useRef(null);
-  useOverlay(ref, onClose);
-  return html`<div>
-    <div class="overlay" onClick=${onClose}></div>
+  const [leaving, close] = useExit(onClose);
+  useOverlay(ref, close);
+  return html`<div class=${leaving ? "is-leaving" : ""}>
+    <div class="overlay" onClick=${close}></div>
     <section class="drawer" role="dialog" aria-modal="true" aria-labelledby=${labelId} ref=${ref}>
       <header class="drawer__head">
         <div><h2 id=${labelId}>${title}</h2>${subtitle ? html`<p>${subtitle}</p>` : null}</div>
-        <button class="icon-btn" type="button" onClick=${onClose} aria-label="Close"><${Icon} name="x" /></button>
+        <button class="icon-btn" type="button" onClick=${close} aria-label="Close"><${Icon} name="x" /></button>
       </header>
       <div class="drawer__body">${children}</div>
       ${footer ? html`<footer class="drawer__foot">${footer}</footer>` : null}
@@ -91,12 +136,12 @@ export function Drawer({ title, subtitle, onClose, children, footer, labelId = "
   </div>`;
 }
 
-export function Modal({ title, onClose, children, labelId = "modal-title" }) {
+export function Modal({ title, onClose, children, labelId = "modal-title", wide = false }) {
   const ref = useRef(null);
   useOverlay(ref, onClose);
   return html`<div>
-    <div class="overlay" onClick=${onClose}></div>
-    <section class="modal" role="dialog" aria-modal="true" aria-labelledby=${labelId} ref=${ref}>
+    <div class="overlay overlay--modal" onClick=${onClose}></div>
+    <section class=${"modal" + (wide ? " modal--wide" : "")} role="dialog" aria-modal="true" aria-labelledby=${labelId} ref=${ref}>
       <h2 id=${labelId}>${title}</h2>
       ${children}
     </section>
@@ -133,7 +178,7 @@ export function Avatar({ name, path, size, dark }) {
   useEffect(() => { setBroken(false); }, [url]);
   const cls = "avatar" + (size ? " avatar--" + size : "") + (dark ? " avatar--dark" : "") + (url && !broken ? " avatar--photo" : "");
   return html`<span class=${cls} title=${name || ""} aria-hidden="true">${url && !broken
-    ? html`<img src=${url} alt="" loading="lazy" decoding="async" onError=${() => setBroken(true)} />`
+    ? html`<img src=${url} alt="" loading="lazy" decoding="async" onLoad=${onImgLoad} onError=${() => setBroken(true)} />`
     : initials(name || "")}</span>`;
 }
 
@@ -152,7 +197,10 @@ export function Banner({ tone = "info", children }) {
 }
 
 export function Loading({ label = "Loading" }) {
-  return html`<div class="empty" aria-busy="true"><div class="boot__dot" style="margin:0 auto 10px"></div><span class="small">${label}…</span></div>`;
+  return html`<div class="skeleton" aria-busy="true">
+    <div class="skeleton__bar" style="width:38%"></div><div class="skeleton__bar"></div><div class="skeleton__bar" style="width:82%"></div>
+    <span class="small muted">${label}…</span>
+  </div>`;
 }
 
 export const HEALTH_LABEL = { green: "On track", yellow: "At risk", red: "Off track", none: "No check-in" };
@@ -164,7 +212,9 @@ export function Health({ value, dot }) {
 }
 
 export function Seg({ value, options, onChange, label }) {
-  return html`<div class="seg" role="group" aria-label=${label}>
+  const [box, thumb, ready] = useGlider('button[aria-pressed="true"]', [value, options.length], "x");
+  return html`<div class=${"seg" + (ready ? " seg--glide" : "")} role="group" aria-label=${label} ref=${box}>
+    <span class="seg__thumb" aria-hidden="true" style=${thumb}></span>
     ${options.map((o) => html`<button type="button" key=${o.value} aria-pressed=${String(value === o.value)} onClick=${() => onChange(o.value)}>${o.label}</button>`)}
   </div>`;
 }

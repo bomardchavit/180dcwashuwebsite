@@ -9,9 +9,11 @@ function AuthFrame({ children }) {
   useEffect(() => { document.title = "Hub · 180 DC WashU"; }, []);
   return html`<div class="auth">
     <div class="auth__brand">
+      <div class="auth__bg" aria-hidden="true"></div>
+      <div class="auth__orbs" aria-hidden="true"><i></i><i></i><i></i></div>
       <a class="logo" href="/"><img src="/assets/images/logo-globe.webp" alt="" width="28" height="29" /><span>180 DC <small>WashU</small></span></a>
       <div>
-        <h1>The 180 DC Hub</h1>
+        <h1 class="auth__title"><span>The 180 DC</span> <span>Hub</span></h1>
         <p>The semester timeline, attendance and projects for 180 Degrees Consulting WashU members, project leads and the board.</p>
       </div>
     </div>

@@ -824,6 +824,67 @@ await test("send_reset works right after someone uses a president's sign-in link
     assert.equal(ok(await av(A).remove([byAdmin])).length, 1, "the president can't remove a photo");
   });
 
+  await test("photo originals: only their owner can read them", async () => {
+    const src = `people-src/${M.person.id}/src-${tag}.webp`;
+    ok(await av(M).upload(src, img(), { contentType: "image/webp" }));
+    ok(await av(M).createSignedUrl(src, 60));
+    for (const u of [N, E, P, A, S]) denied(await av(u).createSignedUrl(src, 60));
+    denied(await anon.storage.from("avatars").createSignedUrl(src, 60));
+    denied(await av(E).upload(`people-src/${M.person.id}/e${tag}.webp`, img(), { contentType: "image/webp" }));
+    denied(await av(M).upload(`people-src/${E.person.id}/m${tag}.webp`, img(), { contentType: "image/webp" }));
+    const list = await av(N).list(`people-src/${M.person.id}`);
+    assert.ok(list.error || list.data.length === 0, "someone else can list your originals");
+    const del = await av(E).remove([src]);
+    assert.ok(del.error || del.data.length === 0, "an exec deleted someone's original");
+    assert.equal(ok(await av(M).remove([src])).length, 1, "you can't delete your own original");
+    const notAdmin = `people-src/${N.person.id}/src-${tag}.webp`;
+    ok(await av(N).upload(notAdmin, img(), { contentType: "image/webp" }));
+    const adminDel = await av(A).remove([notAdmin]);
+    assert.ok(adminDel.error || adminDel.data.length === 0, "the president deleted someone's original");
+    assert.equal(ok(await av(N).remove([notAdmin])).length, 1);
+  });
+
+  await test("photo position and original path are checked", async () => {
+    const good = { x: 0.5, y: 0.42, zoom: 2.5, rot: 90 };
+    for (const bad of [
+      { avatar_src_path: `people/${M.person.id}/src.webp` }, { avatar_src_path: `people-src/${E.person.id}/src.webp` },
+      { avatar_src_path: `alumni/${M.person.id}/src.webp` },
+      { avatar_crop: { ...good, x: 1.2 } }, { avatar_crop: { ...good, zoom: 9 } }, { avatar_crop: { ...good, zoom: 0.5 } },
+      { avatar_crop: { ...good, rot: 45 } }, { avatar_crop: { ...good, x: "0.5" } }, { avatar_crop: { ...good, extra: 1 } },
+      { avatar_crop: { x: 0.5, y: 0.5, zoom: 1 } }, { avatar_crop: [0.5, 0.5, 1, 0] }, { avatar_crop: "centered" },
+    ]) denied(await M.client.rpc("hub_update_my_profile", { p: bad }));
+    ok(await M.client.rpc("hub_update_my_profile", { p: { avatar_path: `people/${M.person.id}/a.webp`, avatar_src_path: `people-src/${M.person.id}/src.webp`, avatar_crop: good } }));
+    let me = ok(await M.client.rpc("hub_me"));
+    assert.equal(me.avatar_src_path, `people-src/${M.person.id}/src.webp`);
+    assert.deepEqual(me.avatar_crop, good);
+    ok(await M.client.rpc("hub_update_my_profile", { p: { avatar_path: "", avatar_src_path: "", avatar_crop: null } }));
+    me = ok(await M.client.rpc("hub_me"));
+    assert.equal(me.avatar_path, null);
+    assert.equal(me.avatar_src_path, null);
+    assert.equal(me.avatar_crop, null);
+  });
+
+  await test("the welcome: shown until finished, and people can only mark their own", async () => {
+    ok(await admin.from("people").update({ onboarded_at: null }).in("id", [M.person.id, N.person.id]));
+    assert.equal(ok(await M.client.rpc("hub_me")).onboarded, false, "a new account starts as already welcomed");
+    ok(await M.client.rpc("hub_update_my_profile", { p: { onboarded: true } }));
+    assert.equal(ok(await M.client.rpc("hub_me")).onboarded, true, "finishing the welcome didn't stick");
+    assert.equal(ok(await N.client.rpc("hub_me")).onboarded, false, "finishing marked someone else");
+    ok(await M.client.rpc("hub_update_my_profile", { p: { onboarded: false } }));
+    assert.equal(ok(await M.client.rpc("hub_me")).onboarded, true, "the welcome can be reset from the page");
+    await M.client.from("people").update({ onboarded_at: null }).eq("id", M.person.id);
+    assert.equal(ok(await M.client.rpc("hub_me")).onboarded, true, "a member changed onboarded_at directly");
+  });
+
+  await test("alumni photos keep their original next to the photo", async () => {
+    const row = ok(await A.client.from("alumni").insert({ full_name: `Alum photo ${tag}` }).select().single());
+    denied(await A.client.from("alumni").update({ avatar_src_path: `people-src/${row.id}/src.webp` }).eq("id", row.id).select().single());
+    denied(await A.client.from("alumni").update({ avatar_crop: { x: 0.5, y: 0.5, zoom: 12, rot: 0 } }).eq("id", row.id).select().single());
+    const upd = ok(await A.client.from("alumni").update({ avatar_path: `alumni/${row.id}/a.webp`, avatar_src_path: `alumni/${row.id}/src-a.webp`, avatar_crop: { x: 0.3, y: 0.6, zoom: 1.5, rot: 0 } }).eq("id", row.id).select().single());
+    assert.equal(upd.avatar_src_path, `alumni/${row.id}/src-a.webp`);
+    ok(await A.client.from("alumni").delete().eq("id", row.id));
+  });
+
   await test("alumni: the president and ticked people only; execs and members can't", async () => {
     const row = ok(await A.client.from("alumni").insert({ full_name: `Alum ${tag}`, class_year: 2025, roles: "VP", created_by: E.person.id }).select().single());
     assert.equal(row.created_by, A.person.id, "created_by wasn't forced");

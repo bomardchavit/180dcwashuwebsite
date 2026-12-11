@@ -1,11 +1,17 @@
 // Directory: everyone with a hub account, their profiles, and (for the people allowed) the alumni list.
-import { html, useState, useMemo } from "../../vendor/preact-htm.module.js";
+import { html, useState, useMemo, useEffect } from "../../vendor/preact-htm.module.js";
 import * as api from "../api.js";
 import { useApp, useTitle, useData, setQuery } from "../state.js";
-import { Avatar, Empty, Loading, Banner, Seg } from "../ui.js";
+import { Empty, Loading, Banner, Seg } from "../ui.js";
 import { Icon } from "../icons.js";
+import { initials } from "../util.js";
+import { useAvatarUrl } from "../avatars.js";
+import { onImgLoad } from "../motion.js";
 import { ProfileCard, roleLine } from "../profile.js";
 import { BOARD_ACCESS } from "../domain.js";
+
+const RANK = { admin: 0, exec: 1, pl: 2 };
+const THEMES = new Set(["green", "forest", "sky", "plum", "sun", "slate"]);
 import { AlumniList } from "./alumni.js";
 
 export function DirectoryPage({ route }) {
@@ -35,19 +41,39 @@ function People({ tabs, route }) {
   const { data, error, loading } = useData(() => api.directory(), []);
   const q = route.query.get("q") || "";
   const group = route.query.get("show") || "all";
+  const tag = (route.query.get("tag") || "").trim().toLowerCase();
   const [text, setText] = useState(q);
+  const search = (v) => { setText(v); setQuery({ q: v.trim() || null }); };
+  // Keep the box in step when the search changes from outside it (back button, a link, a filter chip).
+  useEffect(() => { setText((t) => (t.trim() === q ? t : q)); }, [q]);
+  const needle = q.trim().toLowerCase();
   const list = useMemo(() => {
     if (!data) return [];
-    const needle = q.trim().toLowerCase();
     return data.filter((p) => {
       if (group === "board" && !BOARD_ACCESS.has(p.access)) return false;
       if (group === "members" && BOARD_ACCESS.has(p.access)) return false;
+      if (tag && !(p.interests || []).some((t) => t.trim().toLowerCase() === tag)) return false;
       if (!needle) return true;
       return [p.full_name, p.role_title, p.headline, p.major, p.hometown, ...(p.interests || [])].filter(Boolean).join(" ").toLowerCase().includes(needle);
-    }).sort((a, b) => (BOARD_ACCESS.has(b.access) - BOARD_ACCESS.has(a.access)) || a.full_name.localeCompare(b.full_name));
-  }, [data, q, group]);
+    }).sort((a, b) => ((RANK[a.access] ?? 9) - (RANK[b.access] ?? 9)) || a.full_name.localeCompare(b.full_name));
+  }, [data, needle, group, tag]);
+  // The interests people share most, as one-tap filters.
+  const popular = useMemo(() => {
+    const count = new Map();
+    for (const p of data || []) for (const t of new Set((p.interests || []).map((x) => x.trim()))) {
+      const k = t.toLowerCase();
+      const hit = count.get(k) || { label: t, n: 0 };
+      hit.n++; count.set(k, hit);
+    }
+    return [...count.values()].sort((a, b) => b.n - a.n || a.label.localeCompare(b.label)).slice(0, 10);
+  }, [data]);
   const me = data && data.find((p) => p.is_me);
   const meEmpty = me && !me.avatar_path && !me.headline && !me.bio;
+  // With no search, "Everyone" splits into the board and the members.
+  const sections = group === "all" && !needle && !tag
+    ? [{ key: "board", title: "Board and PLs", people: list.filter((p) => BOARD_ACCESS.has(p.access)) },
+       { key: "members", title: "Members", people: list.filter((p) => !BOARD_ACCESS.has(p.access)) }].filter((x) => x.people.length)
+    : [{ key: "all", title: null, people: list }];
 
   return html`<div>
     <div class="page-head"><div><h1>Directory</h1><p>Everyone in 180 DC with a hub account. Open someone to see their profile.</p></div>
@@ -56,22 +82,47 @@ function People({ tabs, route }) {
     <div class="filters" role="search">
       <label class="sr-only" for="dir-q">Search the directory</label>
       <input class="input" id="dir-q" type="search" placeholder="Search names, majors, interests" value=${text}
-        onInput=${(e) => { setText(e.currentTarget.value); setQuery({ q: e.currentTarget.value.trim() || null }); }} />
+        onInput=${(e) => search(e.currentTarget.value)} />
       <${Seg} label="Show" value=${group} options=${GROUPS} onChange=${(v) => setQuery({ show: v === "all" ? null : v })} />
     </div>
+    ${popular.length ? html`<div class="dir-tags" role="group" aria-label="Filter by interest">
+      ${popular.map((t) => {
+        const on = tag === t.label.toLowerCase();
+        return html`<button type="button" class="dir-tag" key=${t.label} aria-pressed=${on ? "true" : "false"} onClick=${() => setQuery({ tag: on ? null : t.label })}>
+          ${t.label}<span aria-hidden="true">${t.n}</span><span class="sr-only">, ${t.n} ${t.n === 1 ? "person" : "people"}</span></button>`;
+      })}
+    </div>` : null}
     ${error ? html`<${Banner} tone="bad">The directory didn't load. Refresh to try again.<//>` : null}
-    ${loading && !data ? html`<${Loading} />` : data && !list.length ? html`<${Empty} title="No one matches">Try a different name or interest.<//>` : html`
-      <p class="sr-only" aria-live="polite">${list.length} people shown</p>
-      <ul class="dir-grid">${list.map((p) => html`<li key=${p.id}><a class=${"dir-card theme--" + (p.theme || "green")} href=${"#/directory/" + p.id}>
-        <span class="dir-card__band" aria-hidden="true"></span>
-        <${Avatar} name=${p.full_name} path=${p.avatar_path} size="md" />
-        <span class="dir-card__text">
-          <strong>${p.full_name}${p.is_me ? html` <span class="xs muted">(you)</span>` : null}</strong>
-          <span class="xs muted">${roleLine(p)}${p.class_year ? ` · '${String(p.class_year).slice(2)}` : ""}</span>
-          ${p.headline ? html`<span class="small dir-card__headline">${p.headline}</span>` : null}
-        </span>
-      </a></li>`)}</ul>`}
+    ${loading && !data ? html`<${Loading} />` : data && !list.length ? html`<${Empty} title="No one matches" action=${needle || tag ? html`<button type="button" class="btn btn--ghost" onClick=${() => { setText(""); setQuery({ q: null, tag: null }); }}>Clear the filters</button>` : null}>Try a different name or interest.<//>` : html`
+      <p class="sr-only" aria-live="polite">${list.length} ${list.length === 1 ? "person" : "people"} shown</p>
+      ${sections.map((sec) => html`<section class="dir-section" key=${sec.key} aria-label=${sec.title || "People"}>
+        ${sec.title ? html`<h2 class="dir-section__head">${sec.title}<span>${sec.people.length}</span></h2>` : null}
+        <ul class="dir-grid">${sec.people.map((p) => html`<li key=${p.id}><${FaceCard} p=${p} /></li>`)}</ul>
+      </section>`)}`}
   </div>`;
+}
+
+// One person: a big square photo (or their initials on their banner color), then who they are.
+function FaceCard({ p }) {
+  const url = useAvatarUrl(p.avatar_path || null);
+  const [broken, setBroken] = useState(false);
+  useEffect(() => { setBroken(false); }, [url]);
+  const photo = url && !broken;
+  const theme = THEMES.has(p.theme) ? p.theme : "green";
+  const year = p.class_year ? `'${String(p.class_year).slice(2)}` : "";
+  return html`<a class=${"dir-card theme--" + theme} href=${"#/directory/" + p.id}>
+    <span class=${"face" + (photo ? " face--photo" : "")} aria-hidden="true">
+      ${photo
+        ? html`<img class="face__img" src=${url} alt="" loading="lazy" decoding="async" onLoad=${onImgLoad} onError=${() => setBroken(true)} />`
+        : html`<span class="face__initials">${initials(p.full_name)}</span>`}
+      ${p.is_me ? html`<span class="face__you">You</span>` : null}
+    </span>
+    <span class="dir-card__body">
+      <strong class="dir-card__name">${p.full_name}${p.is_me ? html`<span class="sr-only"> (you)</span>` : null}${p.pronouns ? html` <span class="dir-card__pron">${p.pronouns}</span>` : null}</strong>
+      <span class="dir-card__role">${[roleLine(p), year].filter(Boolean).join(" · ")}</span>
+      ${p.headline ? html`<span class="dir-card__headline">${p.headline}</span>` : null}
+    </span>
+  </a>`;
 }
 
 function ProfilePage({ id }) {

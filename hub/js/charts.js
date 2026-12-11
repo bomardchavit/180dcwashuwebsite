@@ -63,7 +63,7 @@ export function TurnoutChart({ points, height = 240, title }) {
             onPointerEnter=${() => show(p, cx)} onPointerLeave=${() => setTip(null)} onFocus=${() => show(p, cx)} onBlur=${() => setTip(null)} />
           ${p.value == null
             ? html`<text x=${cx} y=${padT + plotH - 6} text-anchor="middle" style="font-size:10px">–</text>`
-            : html`<path class=${"bar" + (tip && tip.p === p ? " bar--hover" : "")} d=${colPath(cx - barW / 2, top, barW, hgt)} fill=${s.color} pointer-events="none" />`}
+            : html`<path class=${"bar" + (tip && tip.p === p ? " bar--hover" : "")} d=${colPath(cx - barW / 2, top, barW, hgt)} fill=${s.color} pointer-events="none" style=${`--i:${i}`} />`}
           ${labelIt && p.value != null ? html`<text class="val num" x=${cx} y=${top - 6} text-anchor="middle">${p.value}</text>` : null}
           ${i % labelEvery === 0 ? html`<text x=${cx} y=${H - padB + 16} text-anchor="middle">${p.short || p.label}</text>` : null}
           ${i % labelEvery === 0 && p.sub ? html`<text x=${cx} y=${H - padB + 30} text-anchor="middle" style="font-size:10px">${p.sub}</text>` : null}
@@ -93,7 +93,7 @@ export function Sparkline({ values, width = 120, height = 32, label }) {
   const d = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1)).join("");
   const last = pts[pts.length - 1];
   return html`<svg width=${width} height=${height} viewBox=${`-4 0 ${width + 8} ${height}`} role="img" aria-label=${label || "Trend"}>
-    <path d=${d} fill="none" stroke="var(--faint)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
-    <circle cx=${last[0]} cy=${last[1]} r="4" fill="var(--series-now)" stroke="var(--paper)" stroke-width="2" />
+    <path class="spark__line" d=${d} pathLength="1" fill="none" stroke="var(--faint)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+    <circle class="spark__dot" cx=${last[0]} cy=${last[1]} r="4" fill="var(--series-now)" stroke="var(--paper)" stroke-width="2" />
   </svg>`;
 }

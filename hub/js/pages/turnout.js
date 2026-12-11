@@ -5,6 +5,7 @@ import { useApp, useData, setQuery, navigate, useTitle } from "../state.js";
 import { Drawer, Modal, Empty, Loading, Banner, Seg, toast, toastError, confirmDialog, useBusy } from "../ui.js";
 import { Icon } from "../icons.js";
 import { TurnoutChart } from "../charts.js";
+import { CountUp } from "../motion.js";
 import { EVENT_KINDS, EVENT_KIND_LABEL, ATT_STATUS, AUDIENCES } from "../domain.js";
 import { HUB_URL } from "../config.js";
 import { todayISO, fmtShort, fmtTs, fmtTime, pct, chicagoToISO, tsToChicagoParts, tsDayISO, toCSV, downloadText, copyText, normName, normEmail, parseCSV, byKey } from "../util.js";
@@ -98,17 +99,17 @@ export function TurnoutPage({ route }) {
     <div class="grid grid--4" style="margin-bottom:16px">
       <div class="card stat">
         <div class="stat__label">${lastNow ? "Last GBM" : "Last GBM (last term)"}</div>
-        <div class="stat__value num">${lastShown ? html`${lastShown.present_count}${lastShown.roster_size ? html`<span class="muted" style="font-size:1rem;font-weight:600"> of ${lastShown.roster_size}</span>` : null}` : "–"}</div>
+        <div class="stat__value num">${lastShown ? html`<${CountUp} value=${lastShown.present_count} />${lastShown.roster_size ? html`<span class="muted" style="font-size:1rem;font-weight:600"> of ${lastShown.roster_size}</span>` : null}` : "–"}</div>
         <div class="stat__sub">${lastShown ? `${shortLabel(lastShown.title)}, ${fmtShort(tsDayISO(lastShown.starts_at))}${lastShown.roster_size ? ` · ${pct(lastShown.present_count, lastShown.roster_size)}%` : ""}` : "No GBMs marked yet"}</div>
       </div>
       <div class="card stat">
         <div class="stat__label">Average turnout</div>
-        <div class="stat__value num">${avgRate != null ? avgRate + "%" : "–"}</div>
+        <div class="stat__value num">${avgRate != null ? html`<${CountUp} value=${avgRate} suffix="%" />` : "–"}</div>
         <div class="stat__sub">${avgRate != null ? `${counted.length} event${counted.length === 1 ? "" : "s"} this term` : "This term, once GBMs are marked"}${pastAvg != null ? ` · ${pastAvg}% last term` : ""}</div>
       </div>
       <div class="card stat">
         <div class="stat__label">Flagged members</div>
-        <div class="stat__value num" style=${atRisk.length ? "color:var(--bad)" : ""}>${atRisk.length}</div>
+        <div class="stat__value num" style=${atRisk.length ? "color:var(--bad)" : ""}><${CountUp} value=${atRisk.length} /></div>
         <div class="stat__sub">${flagAt}+ unexcused, or over ${allowed} excused${atRisk.length ? html` · <a href="#/turnout?risk=1">See who</a>` : ""}</div>
       </div>
       <div class="card stat">
@@ -282,10 +283,10 @@ export function EventPage({ id }) {
     ${e.attendance_taken && !historical ? html`<div style="margin-bottom:16px"><${Banner} tone="good">Attendance is finished${e.roster_size ? ` (${counts.present} of ${e.roster_size} present)` : ""}. You can still change marks; reopen to treat unmarked members as not yet marked.<//></div>` : null}
 
     <div class="grid grid--4" style="margin-bottom:16px">
-      <div class="card stat"><div class="stat__label">Present</div><div class="stat__value num" style="color:var(--good)">${counts.present}</div><div class="stat__sub">${roster.length ? pct(counts.present, roster.length) + "% of the roster" : ""}</div></div>
-      <div class="card stat"><div class="stat__label">Excused</div><div class="stat__value num">${counts.excused}</div></div>
-      <div class="card stat"><div class="stat__label">Absent</div><div class="stat__value num">${counts.absent + (e.attendance_taken ? unmarked.length : 0)}</div><div class="stat__sub">${e.attendance_taken && unmarked.length ? `${unmarked.length} unmarked counted absent` : ""}</div></div>
-      <div class="card stat"><div class="stat__label">Unmarked</div><div class="stat__value num">${e.attendance_taken ? 0 : unmarked.length}</div><div class="stat__sub">${selfRows.length ? `${selfRows.length} checked themselves in` : ""}</div></div>
+      <div class="card stat"><div class="stat__label">Present</div><div class="stat__value num" style="color:var(--good)"><${CountUp} value=${counts.present} /></div><div class="stat__sub">${roster.length ? pct(counts.present, roster.length) + "% of the roster" : ""}</div></div>
+      <div class="card stat"><div class="stat__label">Excused</div><div class="stat__value num"><${CountUp} value=${counts.excused} /></div></div>
+      <div class="card stat"><div class="stat__label">Absent</div><div class="stat__value num"><${CountUp} value=${counts.absent + (e.attendance_taken ? unmarked.length : 0)} /></div><div class="stat__sub">${e.attendance_taken && unmarked.length ? `${unmarked.length} unmarked counted absent` : ""}</div></div>
+      <div class="card stat"><div class="stat__label">Unmarked</div><div class="stat__value num"><${CountUp} value=${e.attendance_taken ? 0 : unmarked.length} /></div><div class="stat__sub">${selfRows.length ? `${selfRows.length} checked themselves in` : ""}</div></div>
     </div>
 
     <div class="pdetail">

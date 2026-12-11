@@ -6,7 +6,7 @@ import { useApp, useTitle, useData } from "../state.js";
 import { Drawer, Modal, Empty, Loading, Banner, Avatar, Seg, toast, toastError, confirmDialog, useBusy } from "../ui.js";
 import { Icon } from "../icons.js";
 import { parseCSV, toCSV, downloadText, isEmail, normEmail, normName, todayISO } from "../util.js";
-import { squareImage, forgetAvatar } from "../avatars.js";
+import { usePhotoFlow, PhotoControls } from "../photo.js";
 import { cleanLinkedIn } from "../profile.js";
 
 export const ALUM_STATUS = { graduated: "Graduated", former: "Former member" };
@@ -96,8 +96,17 @@ function AlumDrawer({ alum, onClose, onSaved }) {
   const [photo, setPhoto] = useState(alum.avatar_path || null);
   const [err, setErr] = useState(null);
   const [busy, run] = useBusy();
-  const [photoBusy, setPhotoBusy] = useState(false);
-  const fileRef = useRef(null);
+  const [pic, setPic] = useState({ avatar_src_path: alum.avatar_src_path || null, avatar_crop: alum.avatar_crop || null });
+  const flow = usePhotoFlow({
+    kind: "alumni", id: alum.id,
+    current: { avatar_path: photo, ...pic },
+    persist: (patch) => api.saveAlumnus({ id: alum.id, ...patch }),
+    onDone: (patch) => {
+      setPhoto(patch.avatar_path);
+      setPic({ avatar_src_path: patch.avatar_src_path, avatar_crop: patch.avatar_crop });
+      onSaved({ ...alum, ...patch }, true);
+    },
+  });
   const set = (k) => (e) => setF({ ...f, [k]: e.currentTarget.value });
 
   const save = async (e) => {
@@ -126,51 +135,16 @@ function AlumDrawer({ alum, onClose, onSaved }) {
     if (!(await confirmDialog({ title: `Delete ${alum.full_name}?`, body: "This removes them from the alumni list for everyone. It can't be undone.", confirmLabel: "Delete", danger: true }))) return;
     const ok = await run(async () => {
       await api.deleteAlumnus(alum.id);
-      if (alum.avatar_path) api.removeAvatarFile(alum.avatar_path).catch(() => {});
+      for (const p of [photo, pic.avatar_src_path].filter(Boolean)) api.removeAvatarFile(p).catch(() => {});
     }, "Deleted.");
     if (ok) onSaved(null, false);
   };
-  const pickPhoto = async (e) => {
-    const file = e.currentTarget.files && e.currentTarget.files[0];
-    e.currentTarget.value = "";
-    if (!file) return;
-    setPhotoBusy(true);
-    const old = photo;
-    try {
-      const blob = await squareImage(file);
-      const path = await api.uploadAvatar("alumni", alum.id, blob);
-      await api.saveAlumnus({ id: alum.id, avatar_path: path });
-      setPhoto(path);
-      if (old) { forgetAvatar(old); api.removeAvatarFile(old).catch(() => {}); }
-      onSaved({ ...alum, avatar_path: path }, true);
-      toast("Photo updated.");
-    } catch (x) { toastError(x, "The photo didn't upload. Try a JPG or PNG under 15 MB."); }
-    setPhotoBusy(false);
-  };
-  const removePhoto = async () => {
-    setPhotoBusy(true);
-    try {
-      await api.saveAlumnus({ id: alum.id, avatar_path: null });
-      forgetAvatar(photo);
-      api.removeAvatarFile(photo).catch(() => {});
-      setPhoto(null);
-      onSaved({ ...alum, avatar_path: null }, true);
-    } catch (x) { toastError(x); }
-    setPhotoBusy(false);
-  };
-
   return html`<${Drawer} title=${isNew ? "Add alumnus" : alum.full_name} subtitle=${!isNew && alum.source ? "Source: " + alum.source : null} onClose=${onClose}
     footer=${html`${isNew ? null : html`<button class="btn btn--danger" type="button" disabled=${busy} onClick=${remove}>Delete</button><span class="spacer"></span>`}
       <button class="btn btn--ghost" type="button" onClick=${onClose}>Cancel</button><button class="btn btn--dark" type="submit" form="alum-form" disabled=${busy}>${busy ? "Saving…" : "Save"}</button>`}>
     <form id="alum-form" onSubmit=${save} novalidate>
-      ${isNew ? null : html`<div class="photo-pick" style="margin-bottom:16px">
-        <${Avatar} name=${alum.full_name} path=${photo} size="lg" />
-        <div class="row">
-          <button class="btn btn--ghost btn--sm" type="button" disabled=${photoBusy} onClick=${() => fileRef.current && fileRef.current.click()}><${Icon} name="upload" />${photoBusy ? "Working…" : photo ? "Change photo" : "Add a photo"}</button>
-          ${photo ? html`<button class="btn btn--quiet btn--sm" type="button" disabled=${photoBusy} onClick=${removePhoto}>Remove</button>` : null}
-        </div>
-        <input ref=${fileRef} class="sr-only" type="file" accept="image/jpeg,image/png,image/webp" aria-label="Choose a photo" tabindex="-1" onChange=${pickPhoto} />
-      </div>`}
+      ${isNew ? null : html`<div style="margin-bottom:16px"><${PhotoControls} flow=${flow} name=${alum.full_name} path=${photo}
+        hint="Drag a photo here or choose one, then move and zoom it." title="Move and zoom their photo" tile=${false} /></div>`}
       ${!isNew && !alum.verified && alum.notes ? html`<${Banner} tone="info">${alum.notes}<//>` : null}
       <div class="field"><label for="al-name">Name</label><input class="input" id="al-name" data-autofocus value=${f.full_name} onInput=${set("full_name")} maxlength="120" /></div>
       <div class="field-row" style="margin-top:14px">

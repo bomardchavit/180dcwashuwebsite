@@ -40,6 +40,14 @@ const P = {
   flag: "M4 22V4M4 4h13l-2 4 2 4H4",
   directory: "M5 3h13a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5zM5 3v18M12 11a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM8 17a4 4 0 0 1 8 0",
   back: "M19 12H5M12 19l-7-7 7-7",
+  move: "M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3",
+  minus: "M5 12h14",
+  rotate: "M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7",
+  reset: "M3 12a9 9 0 1 0 3-6.7M3 3v6h6",
+  crop: "M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",
+  camera: "M4 8a2 2 0 0 1 2-2h1.5l1.5-2h6l1.5 2H18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+  sparkle: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z",
+  arrowRight: "M5 12h14M13 6l6 6-6 6",
 };
 
 export function Icon({ name, label, size }) {

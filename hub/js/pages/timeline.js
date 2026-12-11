@@ -2,6 +2,7 @@
 // milestones the board chose to show them, through the hub_timeline function.
 import { html, useState, useMemo, useEffect } from "../../vendor/preact-htm.module.js";
 import { Roadmap } from "../roadmap.js";
+import { CountUp } from "../motion.js";
 import * as api from "../api.js";
 import { useApp, useData, setQuery, useTitle } from "../state.js";
 import { Empty, Loading, Banner, Seg } from "../ui.js";
@@ -148,11 +149,11 @@ function Glance({ items, term, today, isCurrent, onPick }) {
       </div>
       ${marked.length ? html`<div class="card stat">
         <div class="stat__label">Your attendance</div>
-        <div class="stat__value num">${present}<span class="muted" style="font-size:1rem;font-weight:600"> of ${marked.length}</span></div>
+        <div class="stat__value num"><${CountUp} value=${present} /><span class="muted" style="font-size:1rem;font-weight:600"> of ${marked.length}</span></div>
         <div class="stat__sub">Events you were marked present at</div>
       </div>` : html`<div class="card stat">
         <div class="stat__label">Next two weeks</div>
-        <div class="stat__value num">${soon}</div>
+        <div class="stat__value num"><${CountUp} value=${soon} /></div>
         <div class="stat__sub">${soon === 1 ? "item" : "items"} coming up</div>
       </div>`}
     </div>
