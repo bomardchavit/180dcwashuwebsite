@@ -6,7 +6,7 @@ import { Loading, Banner, Seg, useBusy } from "../ui.js";
 import { Icon } from "../icons.js";
 import { PasswordForm } from "./auth.js";
 import { ACCESS } from "../domain.js";
-import { ProfileCard, THEMES, cleanLinkedIn } from "../profile.js";
+import { ProfileCard, THEMES, cleanLinkedIn, roleLine } from "../profile.js";
 import { usePhotoFlow, PhotoControls } from "../photo.js";
 import { motionPref, setMotionPref } from "../motion.js";
 
@@ -28,7 +28,7 @@ export function AccountPage() {
       <section class="card"><div class="card__head"><h2>Account</h2></div><div class="card__body">
         <dl class="kv">
           <dt>Name</dt><dd>${ctx.me.full_name}</dd>
-          <dt>Role</dt><dd>${ctx.me.role_title || "–"}</dd>
+          <dt>Role</dt><dd>${ctx.me.role_title ? roleLine(ctx.me) : "–"}</dd>
           <dt>Hub access</dt><dd>${ACCESS[ctx.me.access]}</dd>
         </dl>
         <p class="small muted" style="margin-top:14px">To change your name, role or email, ask the president.</p>

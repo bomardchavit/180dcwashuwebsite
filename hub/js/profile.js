@@ -2,7 +2,7 @@
 import { html } from "../vendor/preact-htm.module.js";
 import { Avatar } from "./ui.js";
 import { Icon } from "./icons.js";
-import { ACCESS } from "./domain.js";
+import { ACCESS, isAdvisor } from "./domain.js";
 
 // Banner colors a person can pick. Values match the database's check on people.theme.
 export const THEMES = [
@@ -30,8 +30,9 @@ export function cleanLinkedIn(s = "") {
   } catch { return ""; }
 }
 
-// What sits under a name: their board role, or their account type for members.
+// What sits under a name: their board role (senior advisors also get "Alumni"), or their account type for members.
 export function roleLine(p) {
+  if (isAdvisor(p) && !/\balumni\b/i.test(p.role_title)) return `${p.role_title} · Alumni`;
   if (p.role_title) return p.role_title;
   return ACCESS[p.access] ? ACCESS[p.access].replace(" (admin)", "") : "";
 }

@@ -4,7 +4,7 @@ import * as api from "../api.js";
 import { useApp, useData, setQuery, useTitle } from "../state.js";
 import { Drawer, Modal, Empty, Loading, Banner, Avatar, Seg, toast, toastError, confirmDialog, useBusy } from "../ui.js";
 import { Icon } from "../icons.js";
-import { ACCESS, MEMBER_ACCESS } from "../domain.js";
+import { ACCESS, MEMBER_ACCESS, isAdvisor } from "../domain.js";
 import { isEmail, normEmail, firstName, fmtShort, todayISO, parseCSV, toCSV, downloadText, copyText, safeUrl, byKey } from "../util.js";
 
 export function PeoplePage({ route }) {
@@ -107,7 +107,7 @@ function MemberAccounts({ onLinks, onEdit }) {
         <div class="table-wrap"><table class="table">
           <thead><tr><th>Name</th><th>Email</th><th>Type</th><th>Signed in</th>${ctx.isAdmin ? html`<th><span class="sr-only">Actions</span></th>` : null}</tr></thead>
           <tbody>${shown.map((p) => html`<tr key=${p.id} style=${p.active ? "" : "opacity:0.55"}>
-            <td><span class="row" style="flex-wrap:nowrap"><${Avatar} name=${p.full_name} path=${p.avatar_path} size="sm" /><strong>${p.full_name}</strong>${p.sees_alumni ? html`<span class="pill">Alumni list</span>` : null}</span></td>
+            <td><span class="row" style="flex-wrap:nowrap"><${Avatar} name=${p.full_name} path=${p.avatar_path} size="sm" /><strong>${p.full_name}</strong>${isAdvisor(p) ? html`<span class="pill pill--green">Senior advisor</span>` : null}${p.sees_alumni ? html`<span class="pill">Alumni list</span>` : null}</span></td>
             <td class="small">${p.email || html`<span class="muted">No email</span>`}</td>
             <td>${p.active ? html`<span class=${"pill" + (p.access === "new_member" ? " pill--info" : " pill--green")}>${ACCESS[p.access]}</span>` : html`<span class="pill">Inactive</span>`}</td>
             <td class="small">${p.auth_user_id ? html`<span class="row" style="gap:4px;color:var(--good)"><${Icon} name="check" size=${14} />Yes</span>` : html`<span class="muted">Not yet</span>`}</td>
@@ -221,7 +221,8 @@ function PersonDrawer({ person, onClose, onSaved }) {
       <div class="field"><label for="pp-name">Name</label><input class="input" id="pp-name" data-autofocus value=${f.full_name} onInput=${set("full_name")} maxlength="120" readonly=${isMemberAcct} /></div>
       <div class="field"><label for="pp-email">WashU email</label><input class="input" id="pp-email" type="email" value=${f.email} onInput=${set("email")} readonly=${isMemberAcct} />
         ${isMemberAcct ? html`<span class="hint">Change a member's name or email on the Member roster; their account follows.</span>` : null}</div>
-      ${isMemberAcct ? null : html`<div class="field"><label for="pp-role">Role</label><input class="input" id="pp-role" placeholder="VP of Projects" value=${f.role_title} onInput=${set("role_title")} maxlength="80" /></div>`}
+      <div class="field"><label for="pp-role">Role</label><input class="input" id="pp-role" placeholder=${isMemberAcct ? "" : "VP of Projects"} value=${f.role_title} onInput=${set("role_title")} maxlength="80" aria-describedby=${isMemberAcct ? "pp-role-hint" : null} />
+        ${isMemberAcct ? html`<span class="hint" id="pp-role-hint">Leave empty for most members. Senior Advisor lists them with the senior advisors in the Directory, tagged as alumni.</span>` : null}</div>
       <div class="field"><label for="pp-access">Hub access</label>
         <select class="select" id="pp-access" value=${f.access} onChange=${set("access")}>
           <option value="">No sign-in</option>

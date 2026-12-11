@@ -10,6 +10,11 @@ export const ACCESS = {
 export const BOARD_ACCESS = new Set(["admin", "exec", "pl"]);
 export const MEMBER_ACCESS = new Set(["member", "new_member"]);
 
+// Senior advisors: past board members who now have a member account with the role "Senior Advisor"
+// (set under People, Hub access). The hub lists them on their own and tags them as alumni; their
+// access is still a member's.
+export const isAdvisor = (p) => !!p && !BOARD_ACCESS.has(p.access) && /\b(senior|sr\.?)\s+advis[oe]r\b/i.test(p.role_title || "");
+
 // Who sees an event or task on the timeline.
 export const AUDIENCES = [
   { value: "everyone", label: "Everyone", hint: "Every member, new member, PL and the board" },

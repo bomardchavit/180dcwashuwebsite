@@ -11,6 +11,7 @@ import { usePhotoFlow } from "../photo.js";
 import { Cropper, PhotoDrop } from "../cropper.js";
 import { confetti, burstAt, motionOn } from "../motion.js";
 import { Tags } from "./account.js";
+import { isAdvisor } from "../domain.js";
 
 const SUGGESTED = ["Consulting", "Strategy", "Healthcare", "Tech", "Finance", "Nonprofits", "Education", "Startups",
   "Sustainability", "Marketing", "Data", "Social impact", "Law", "Design"];
@@ -27,6 +28,8 @@ function roleIntro(ctx) {
     case "exec": return `You're on the exec board${t ? ` as ${t}` : ""}. This is where the board runs the semester: tasks, client projects and GBM turnout.`;
     case "pl": return `You're a project lead${t && t !== "Project Lead" ? ` (${t})` : ""}. Your project, its check-ins and deck, and the semester's tasks all live here.`;
     case "new_member": return "Welcome to your first semester! Your new-member schedule, your GBM attendance and your project team all show up here.";
+    case "member": if (isAdvisor(ctx.me)) return `You're a senior advisor, so the Directory lists you with the other advisors.${ctx.me.sees_alumni ? " You can also open the Alumni list there and help keep it up to date." : ""} The semester timeline and everyone in the club are here too.`;
+    // falls through
     default: return "This is where you'll find the semester timeline, your GBM attendance, your project team and everyone in the club.";
   }
 }

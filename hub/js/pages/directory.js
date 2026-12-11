@@ -8,9 +8,11 @@ import { initials } from "../util.js";
 import { useAvatarUrl } from "../avatars.js";
 import { onImgLoad } from "../motion.js";
 import { ProfileCard, roleLine } from "../profile.js";
-import { BOARD_ACCESS } from "../domain.js";
+import { BOARD_ACCESS, isAdvisor } from "../domain.js";
 
 const RANK = { admin: 0, exec: 1, pl: 2 };
+const rank = (p) => RANK[p.access] ?? (isAdvisor(p) ? 3 : 9);
+const isMemberOnly = (p) => !BOARD_ACCESS.has(p.access) && !isAdvisor(p);
 const THEMES = new Set(["green", "forest", "sky", "plum", "sun", "slate"]);
 import { AlumniList } from "./alumni.js";
 
@@ -33,6 +35,7 @@ export function DirectoryPage({ route }) {
 const GROUPS = [
   { value: "all", label: "Everyone" },
   { value: "board", label: "Board and PLs" },
+  { value: "advisors", label: "Senior advisors" },
   { value: "members", label: "Members" },
 ];
 
@@ -51,11 +54,12 @@ function People({ tabs, route }) {
     if (!data) return [];
     return data.filter((p) => {
       if (group === "board" && !BOARD_ACCESS.has(p.access)) return false;
-      if (group === "members" && BOARD_ACCESS.has(p.access)) return false;
+      if (group === "advisors" && !isAdvisor(p)) return false;
+      if (group === "members" && !isMemberOnly(p)) return false;
       if (tag && !(p.interests || []).some((t) => t.trim().toLowerCase() === tag)) return false;
       if (!needle) return true;
-      return [p.full_name, p.role_title, p.headline, p.major, p.hometown, ...(p.interests || [])].filter(Boolean).join(" ").toLowerCase().includes(needle);
-    }).sort((a, b) => ((RANK[a.access] ?? 9) - (RANK[b.access] ?? 9)) || a.full_name.localeCompare(b.full_name));
+      return [p.full_name, roleLine(p), p.headline, p.major, p.hometown, ...(p.interests || [])].filter(Boolean).join(" ").toLowerCase().includes(needle);
+    }).sort((a, b) => (rank(a) - rank(b)) || a.full_name.localeCompare(b.full_name));
   }, [data, needle, group, tag]);
   // The interests people share most, as one-tap filters.
   const popular = useMemo(() => {
@@ -69,10 +73,11 @@ function People({ tabs, route }) {
   }, [data]);
   const me = data && data.find((p) => p.is_me);
   const meEmpty = me && !me.avatar_path && !me.headline && !me.bio;
-  // With no search, "Everyone" splits into the board and the members.
+  // With no search, "Everyone" splits into the board, the senior advisors and the members.
   const sections = group === "all" && !needle && !tag
     ? [{ key: "board", title: "Board and PLs", people: list.filter((p) => BOARD_ACCESS.has(p.access)) },
-       { key: "members", title: "Members", people: list.filter((p) => !BOARD_ACCESS.has(p.access)) }].filter((x) => x.people.length)
+       { key: "advisors", title: "Senior advisors", people: list.filter(isAdvisor) },
+       { key: "members", title: "Members", people: list.filter(isMemberOnly) }].filter((x) => x.people.length)
     : [{ key: "all", title: null, people: list }];
 
   return html`<div>
