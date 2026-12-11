@@ -48,7 +48,7 @@ function AccessTab() {
       <div class="card__body table-wrap"><table class="table">
         <thead><tr><th>Name</th><th>Role</th><th>Email</th><th>Access</th><th>Signed in</th>${ctx.isAdmin ? html`<th><span class="sr-only">Actions</span></th>` : null}</tr></thead>
         <tbody>${people.map((p) => html`<tr key=${p.id} style=${p.active ? "" : "opacity:0.55"}>
-          <td><span class="row" style="flex-wrap:nowrap"><${Avatar} name=${p.full_name} size="sm" /><strong>${p.full_name}</strong>${p.id === ctx.me.id ? html`<span class="xs muted">(you)</span>` : null}</span></td>
+          <td><span class="row" style="flex-wrap:nowrap"><${Avatar} name=${p.full_name} path=${p.avatar_path} size="sm" /><strong>${p.full_name}</strong>${p.id === ctx.me.id ? html`<span class="xs muted">(you)</span>` : null}${p.sees_alumni ? html`<span class="pill">Alumni list</span>` : null}</span></td>
           <td class="small">${p.role_title || html`<span class="muted">–</span>`}</td>
           <td class="small">${p.email || html`<span class="muted">No email</span>`}</td>
           <td>${!p.active ? html`<span class="pill">Inactive</span>` : p.access ? html`<span class=${"pill" + (p.access === "admin" ? " pill--dark" : p.access === "exec" ? " pill--green" : " pill--info")}>${ACCESS[p.access]}</span>` : html`<span class="pill">No sign-in</span>`}</td>
@@ -107,7 +107,7 @@ function MemberAccounts({ onLinks, onEdit }) {
         <div class="table-wrap"><table class="table">
           <thead><tr><th>Name</th><th>Email</th><th>Type</th><th>Signed in</th>${ctx.isAdmin ? html`<th><span class="sr-only">Actions</span></th>` : null}</tr></thead>
           <tbody>${shown.map((p) => html`<tr key=${p.id} style=${p.active ? "" : "opacity:0.55"}>
-            <td><strong>${p.full_name}</strong></td>
+            <td><span class="row" style="flex-wrap:nowrap"><${Avatar} name=${p.full_name} path=${p.avatar_path} size="sm" /><strong>${p.full_name}</strong>${p.sees_alumni ? html`<span class="pill">Alumni list</span>` : null}</span></td>
             <td class="small">${p.email || html`<span class="muted">No email</span>`}</td>
             <td>${p.active ? html`<span class=${"pill" + (p.access === "new_member" ? " pill--info" : " pill--green")}>${ACCESS[p.access]}</span>` : html`<span class="pill">Inactive</span>`}</td>
             <td class="small">${p.auth_user_id ? html`<span class="row" style="gap:4px;color:var(--good)"><${Icon} name="check" size=${14} />Yes</span>` : html`<span class="muted">Not yet</span>`}</td>
@@ -194,7 +194,7 @@ function PersonDrawer({ person, onClose, onSaved }) {
   const isMemberAcct = MEMBER_ACCESS.has(person.access);
   const [f, setF] = useState({
     full_name: person.full_name || "", email: person.email || "", role_title: person.role_title || "",
-    access: person.access || "", active: person.active ?? true,
+    access: person.access || "", active: person.active ?? true, sees_alumni: !!person.sees_alumni,
   });
   const [err, setErr] = useState(null);
   const [busy, run] = useBusy();
@@ -207,7 +207,7 @@ function PersonDrawer({ person, onClose, onSaved }) {
     if (f.access && !f.email.trim()) { setErr("People with hub access need an email."); return; }
     if (MEMBER_ACCESS.has(f.access) && !linked) { setErr("Member accounts come from the roster. Use Give hub accounts on the Member roster."); return; }
     if (isMe && (f.access !== "admin" || !f.active)) { setErr("You can't remove your own admin access. Make someone else admin first, and have them change yours."); return; }
-    const row = { ...(isNew ? {} : { id: person.id }), full_name: f.full_name.trim(), email: f.email.trim() ? normEmail(f.email) : null, role_title: f.role_title.trim() || null, access: f.access || null, active: !!f.active };
+    const row = { ...(isNew ? {} : { id: person.id }), full_name: f.full_name.trim(), email: f.email.trim() ? normEmail(f.email) : null, role_title: f.role_title.trim() || null, access: f.access || null, active: !!f.active, sees_alumni: !!f.sees_alumni && !!f.access };
     if (!isNew && person.email && row.email !== person.email && person.auth_user_id) {
       const ok = await confirmDialog({ title: "Change their email?", body: "Their next sign-in link will move their account to the new email. Their current password keeps working until then." });
       if (!ok) return;
@@ -232,6 +232,7 @@ function PersonDrawer({ person, onClose, onSaved }) {
           <option value="admin">President: everything</option>
         </select></div>
       <label class="check" style="margin-top:14px"><input type="checkbox" checked=${f.active} onChange=${(e) => setF({ ...f, active: e.currentTarget.checked })} />Active (turn off to remove their access right away, for example when someone leaves the board)</label>
+      ${f.access && f.access !== "admin" ? html`<label class="check" style="margin-top:10px"><input type="checkbox" checked=${f.sees_alumni} onChange=${(e) => setF({ ...f, sees_alumni: e.currentTarget.checked })} />Can see and edit the alumni list (for the senior advisors)</label>` : null}
       ${err ? html`<p class="error-text" role="alert" style="margin-top:12px">${err}</p>` : null}
     </form>
   <//>`;
@@ -497,7 +498,7 @@ function SettingsTab() {
       </div></section>
 
     <section class="card"><div class="card__head"><h2>Backup</h2></div><div class="card__body small">
-      <p>The free database plan has no automatic backups. Download a copy at the end of each term and keep it in the 180DC Drive. It has every record but not uploaded deck files, so keep a copy of each final deck in the Drive too.</p>
+      <p>The free database plan has no automatic backups. Download a copy at the end of each term and keep it in the 180DC Drive. It has every record, including the alumni list, but not uploaded files (final decks and profile photos), so keep a copy of each final deck in the Drive too.</p>
       <button class="btn btn--ghost btn--sm" type="button" style="margin-top:12px" disabled=${busy} onClick=${backup}><${Icon} name="download" />Download backup (JSON)</button>
     </div></section>
   </div>`;

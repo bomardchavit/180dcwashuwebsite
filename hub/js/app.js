@@ -14,6 +14,7 @@ import { TurnoutPage, EventPage } from "./pages/turnout.js";
 import { PeoplePage } from "./pages/people.js";
 import { TimelinePage } from "./pages/timeline.js";
 import { AccountPage } from "./pages/account.js";
+import { DirectoryPage } from "./pages/directory.js";
 
 // Links from the president (#invite=CODE) and from reset emails (#reset=TOKEN) leave the address bar right
 // away and wait in this tab's session storage until the person presses Continue. Using them only on a click
@@ -122,6 +123,14 @@ function App() {
   }, [boot]);
   useEffect(() => { if (phase === "ready") refreshCounts(); }, [phase, refreshCounts]);
 
+  // After a profile photo changes, so the sidebar and every avatar of you update.
+  const refreshMe = useCallback(async () => {
+    try {
+      const [me, data] = await Promise.all([api.getMe(), api.loadBoot()]);
+      setBoot((b) => ({ ...b, ...data, me: me || b.me, term: data.terms.find((t) => t.is_current) || data.terms[0] || null }));
+    } catch (e) { toastError(e); }
+  }, []);
+
   const reloadBoot = useCallback(async () => {
     try {
       const data = await api.loadBoot();
@@ -143,10 +152,11 @@ function App() {
       isMember: access === "member" || access === "new_member",
       isNewMember: access === "new_member",
       reloadBoot,
+      refreshMe,
       refreshCounts,
       overdue,
     };
-  }, [boot, overdue, reloadBoot, refreshCounts]);
+  }, [boot, overdue, reloadBoot, refreshMe, refreshCounts]);
 
   const redeem = async () => {
     const isReset = link.kind === "reset" || link.kind === "tokens";
@@ -201,6 +211,7 @@ function navFor(ctx) {
     items.push({ href: "/turnout", label: "Turnout", icon: "turnout" });
     items.push({ href: "/people", label: "People", icon: "people" });
   }
+  items.push({ href: "/directory", label: "Directory", icon: "directory" });
   return items;
 }
 
@@ -228,7 +239,7 @@ function Shell() {
         </a>`)}
       </nav>
       <div class="side__foot">
-        <div class="side__me"><${Avatar} name=${ctx.me.full_name} dark /><div><strong>${ctx.me.full_name}</strong><span>${ctx.me.role_title || ACCESS[ctx.me.access]}</span></div></div>
+        <div class="side__me"><${Avatar} name=${ctx.me.full_name} path=${ctx.me.avatar_path} dark /><div><strong>${ctx.me.full_name}</strong><span>${ctx.me.role_title || ACCESS[ctx.me.access]}</span></div></div>
         <div class="side__actions">
           <a href="#/account">Account</a>
           <button type="button" onClick=${signOut}>Sign out</button>
@@ -266,6 +277,8 @@ function Routes({ route }) {
   if (!a) return html`<${HomePage} />`;
   if (a === "timeline") return html`<${TimelinePage} route=${route} />`;
   if (a === "account") return html`<${AccountPage} />`;
+  if (a === "directory") return html`<${DirectoryPage} route=${route} />`;
+  if (a === "alumni") { navigate("/directory/alumni", { replace: true }); return null; }
   const boardOnly = ["tasks", "projects"].includes(a) ? !ctx.isStaff : ["turnout", "people"].includes(a) ? !ctx.isExec : false;
   if (boardOnly) {
     document.title = "For the board · 180 DC Hub";

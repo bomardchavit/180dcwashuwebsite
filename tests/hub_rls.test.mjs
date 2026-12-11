@@ -742,8 +742,144 @@ await test("send_reset works right after someone uses a president's sign-in link
   assert.ok(mail && mail.token, "the reset email was held back by the sign-in link");
 });
 
+// ---------- Profiles, directory, photos and alumni ----------
+{
+  const img = () => new Blob([Buffer.from("RIFF0000WEBPVP8 test")], { type: "image/webp" });
+  const av = (u) => u.client.storage.from("avatars");
+  const dirOf = async (u) => ok(await u.client.rpc("hub_directory"));
+  const Gone = await makeUser("switchedoff", "pl", { active: false });
+  resetUsers.push(Gone.user.id);
+
+  await test("everyone signed in sees the directory; emails only for execs and yourself", async () => {
+    const asMember = await dirOf(M);
+    const ids = asMember.map((r) => r.id);
+    for (const u of [A, E, P, M, N]) assert.ok(ids.includes(u.person.id), "directory is missing someone");
+    assert.ok(!ids.includes(Gone.person.id), "a switched-off account is listed");
+    assert.equal(asMember.find((r) => r.id === E.person.id).email, null, "a member saw an exec's email");
+    assert.equal(asMember.find((r) => r.id === N.person.id).email, null, "a member saw another member's email");
+    assert.equal(asMember.find((r) => r.id === M.person.id).email, M.email, "you can't see your own email");
+    assert.equal(asMember.find((r) => r.id === M.person.id).is_me, true);
+    assert.equal((await dirOf(P)).find((r) => r.id === M.person.id).email, null, "a project lead saw a member's email");
+    assert.equal((await dirOf(E)).find((r) => r.id === M.person.id).email, M.email, "an exec can't see emails");
+    assert.equal((await dirOf(S)).length, 0, "someone without a hub account read the directory");
+    assert.equal((await dirOf(Gone)).length, 0, "a switched-off account read the directory");
+    denied(await anon.rpc("hub_directory"));
+  });
+
+  await test("you edit only your own profile, and only its profile fields", async () => {
+    const r = ok(await M.client.rpc("hub_update_my_profile", { p: {
+      headline: "  Hello  ", bio: "Bio", pronouns: "she/her", major: "Econ", class_year: "2028", hometown: "STL",
+      linkedin_url: "https://www.linkedin.com/in/test-" + tag, interests: ["Golf", " ", "Chess "], theme: "sky",
+      full_name: "Hacked", access: "admin", sees_alumni: true, email: "x@y.z", role_title: "President",
+    } }));
+    assert.equal(r.headline, "Hello");
+    assert.deepEqual(r.interests, ["Golf", "Chess"]);
+    assert.equal(r.class_year, 2028);
+    const row = ok(await admin.from("people").select("full_name, access, sees_alumni, email, role_title, theme").eq("id", M.person.id).single());
+    assert.deepEqual(row, { full_name: M.person.full_name, access: "member", sees_alumni: false, email: M.email, role_title: null, theme: "sky" });
+    ok(await M.client.rpc("hub_update_my_profile", { p: { bio: "" } }));
+    assert.equal(ok(await admin.from("people").select("bio, headline").eq("id", M.person.id).single()).bio, null, "an empty string didn't clear");
+    // Direct writes to the people table stay with the president.
+    const direct = await M.client.from("people").update({ bio: "direct" }).eq("id", M.person.id).select();
+    assert.ok(direct.error || direct.data.length === 0, "a member wrote the people table directly");
+    const other = await E.client.from("people").update({ bio: "x" }).eq("id", M.person.id).select();
+    assert.ok(other.error || other.data.length === 0, "an exec edited someone else's profile");
+    denied(await S.client.rpc("hub_update_my_profile", { p: { bio: "x" } }));
+    denied(await anon.rpc("hub_update_my_profile", { p: { bio: "x" } }));
+  });
+
+  await test("profile values are checked", async () => {
+    for (const bad of [
+      { linkedin_url: "https://evil.example/linkedin.com/in/x" }, { linkedin_url: "javascript:alert(1)" },
+      { interests: Array.from({ length: 9 }, (_, i) => "t" + i) }, { interests: ["x".repeat(31)] }, { interests: "Golf" },
+      { theme: "neon" }, { bio: "x".repeat(601) }, { class_year: "soon" },
+      { avatar_path: `people/${E.person.id}/a.webp` }, { avatar_path: `alumni/${M.person.id}/a.webp` },
+    ]) denied(await M.client.rpc("hub_update_my_profile", { p: bad }));
+    ok(await M.client.rpc("hub_update_my_profile", { p: { avatar_path: `people/${M.person.id}/a.webp` } }));
+    ok(await M.client.rpc("hub_update_my_profile", { p: { avatar_path: "" } }));
+  });
+
+  await test("the president's own edits to people still work with the new checks", async () => {
+    ok(await A.client.from("people").update({ role_title: "VP " + tag }).eq("id", E.person.id).select().single());
+    ok(await admin.from("people").update({ role_title: "Vice President" }).eq("id", E.person.id));
+  });
+
+  await test("photos: your own folder only, readable by hub users, never overwritten", async () => {
+    const mine = `people/${M.person.id}/${tag}.webp`;
+    ok(await av(M).upload(mine, img(), { contentType: "image/webp" }));
+    denied(await av(M).upload(mine, img(), { contentType: "image/webp", upsert: true }));
+    denied(await av(M).upload(`people/${E.person.id}/${tag}.webp`, img(), { contentType: "image/webp" }));
+    denied(await av(M).upload(`people/${M.person.id}/${tag}.pdf`, new Blob(["%PDF"], { type: "application/pdf" }), { contentType: "application/pdf" }));
+    denied(await M.client.storage.from("decks").upload(`people/${M.person.id}/${tag}.pdf`, new Blob(["%PDF"], { type: "application/pdf" }), { contentType: "application/pdf" }));
+    denied(await av(S).upload(`people/${M.person.id}/s${tag}.webp`, img(), { contentType: "image/webp" }));
+    ok(await av(N).createSignedUrl(mine, 60));
+    ok(await av(E).createSignedUrl(mine, 60));
+    denied(await av(S).createSignedUrl(mine, 60));
+    denied(await anon.storage.from("avatars").createSignedUrl(mine, 60));
+    const del = await av(E).remove([mine]);
+    assert.ok(del.error || del.data.length === 0, "an exec deleted someone's photo");
+    assert.equal(ok(await av(M).remove([mine])).length, 1, "you can't delete your own photo");
+    const byAdmin = `people/${N.person.id}/${tag}.webp`;
+    ok(await av(N).upload(byAdmin, img(), { contentType: "image/webp" }));
+    assert.equal(ok(await av(A).remove([byAdmin])).length, 1, "the president can't remove a photo");
+  });
+
+  await test("alumni: the president and ticked people only; execs and members can't", async () => {
+    const row = ok(await A.client.from("alumni").insert({ full_name: `Alum ${tag}`, class_year: 2025, roles: "VP", created_by: E.person.id }).select().single());
+    assert.equal(row.created_by, A.person.id, "created_by wasn't forced");
+    for (const [who, u] of [["exec", E], ["pl", P], ["member", M], ["new member", N], ["stranger", S], ["former", X]]) {
+      const r = await u.client.from("alumni").select("id").eq("id", row.id);
+      assert.ok(r.error || r.data.length === 0, `${who} read alumni`);
+      const w = await u.client.from("alumni").insert({ full_name: `No ${tag}` }).select();
+      assert.ok(w.error, `${who} added an alumnus`);
+      const up = await u.client.from("alumni").update({ notes: "x" }).eq("id", row.id).select();
+      assert.ok(up.error || up.data.length === 0, `${who} edited an alumnus`);
+    }
+    const ar = await anon.from("alumni").select("id");
+    assert.ok(ar.error || ar.data.length === 0, "anon read alumni");
+    assert.equal(ok(await M.client.rpc("hub_me")).sees_alumni, false);
+    // A member can't tick themselves.
+    const self = await M.client.from("people").update({ sees_alumni: true }).eq("id", M.person.id).select();
+    assert.ok(self.error || self.data.length === 0, "a member gave themselves alumni access");
+    ok(await A.client.from("people").update({ sees_alumni: true }).eq("id", M.person.id).select().single());
+    assert.equal(ok(await M.client.rpc("hub_me")).sees_alumni, true);
+    assert.equal(ok(await M.client.from("alumni").select("id").eq("id", row.id)).length, 1, "a ticked person can't read alumni");
+    const mine = ok(await M.client.from("alumni").insert({ full_name: `Alum2 ${tag}`, status: "former" }).select().single());
+    assert.equal(mine.created_by, M.person.id);
+    const edited = ok(await M.client.from("alumni").update({ company: "Acme", verified: true, created_by: M.person.id }).eq("id", row.id).select().single());
+    assert.equal(edited.created_by, A.person.id, "an edit changed who added the row");
+    const pic = `alumni/${row.id}/${tag}.webp`;
+    ok(await M.client.storage.from("avatars").upload(pic, img(), { contentType: "image/webp" }));
+    ok(await A.client.storage.from("avatars").createSignedUrl(pic, 60));
+    denied(await E.client.storage.from("avatars").createSignedUrl(pic, 60));
+    denied(await N.client.storage.from("avatars").createSignedUrl(pic, 60));
+    denied(await E.client.storage.from("avatars").upload(`alumni/${row.id}/e${tag}.webp`, img(), { contentType: "image/webp" }));
+    ok(await M.client.from("alumni").update({ avatar_path: pic }).eq("id", row.id).select().single());
+    denied(await M.client.from("alumni").update({ avatar_path: `alumni/${mine.id}/x.webp` }).eq("id", row.id));
+    for (const bad of [{ linkedin_url: "http://linkedin.com/in/x" }, { last_term: "Fall 2025" }, { email: "Not An Email" }, { status: "dead" }]) {
+      denied(await M.client.from("alumni").update(bad).eq("id", row.id));
+    }
+    assert.equal(ok(await M.client.storage.from("avatars").remove([pic])).length, 1);
+    assert.equal(ok(await M.client.from("alumni").delete().in("id", [row.id, mine.id]).select()).length, 2);
+    ok(await admin.from("people").update({ sees_alumni: false }).eq("id", M.person.id));
+    const gone = await M.client.from("alumni").select("id");
+    assert.ok(gone.error || gone.data.length === 0, "unticking didn't take alumni access away");
+  });
+
+  await test("a switched-off account loses alumni access even if ticked", async () => {
+    const row = ok(await admin.from("alumni").insert({ full_name: `Off ${tag}` }).select().single());
+    ok(await admin.from("people").update({ sees_alumni: true }).eq("id", Gone.person.id));
+    const r = await Gone.client.from("alumni").select("id").eq("id", row.id);
+    assert.ok(r.error || r.data.length === 0, "a switched-off account read alumni");
+    assert.equal(ok(await admin.from("alumni").select("id").eq("id", row.id)).length, 1);
+    ok(await admin.from("people").update({ sees_alumni: false }).eq("id", Gone.person.id));
+    ok(await admin.from("alumni").delete().eq("id", row.id));
+  });
+}
+
 // ---------- Cleanup ----------
 await admin.storage.from("decks").remove([`${projOwn.id}/${tag}.pdf`]);
+await admin.from("alumni").delete().like("full_name", `%${tag}%`);
 await admin.from("projects").delete().in("id", [projOwn.id, projOther.id]);
 await admin.from("events").delete().eq("id", event.id);
 await admin.from("events").delete().like("title", `%${tag}%`);

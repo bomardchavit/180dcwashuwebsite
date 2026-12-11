@@ -70,7 +70,7 @@ function BoardHome() {
     const d = relDue(t.due_on, today);
     const owner = ctx.peopleById[t.owner_id];
     return html`<li key=${t.id} class="task" style="grid-template-columns:auto minmax(0,1fr) auto">
-      ${owner ? html`<span title=${owner.full_name}><${Avatar} name=${owner.full_name} size="sm" /></span>` : html`<span></span>`}
+      ${owner ? html`<span title=${owner.full_name}><${Avatar} name=${owner.full_name} path=${owner.avatar_path} size="sm" /></span>` : html`<span></span>`}
       <a class="task__main" href=${"#/tasks" + (mine(t) ? "?who=me" : "")} style="text-decoration:none;color:inherit"><div class="task__title small">${t.title}</div>
         <div class="task__meta"><span class=${d.tone ? "task__due--" + d.tone : ""}>${d.text}</span>${owner ? html`<span>${owner.full_name}</span>` : null}</div></a>
       <span class="pill">${t.category}</span>
@@ -231,7 +231,7 @@ function MemberHome() {
         </div></section>
         ${board.length ? html`<section class="card" aria-labelledby="h-board"><div class="card__head"><h2 id="h-board">Your exec board</h2></div><div class="card__body">
           <ul style="list-style:none;margin:0;padding:0;display:grid;gap:10px">${board.map((p) => html`<li key=${p.id} class="row" style="flex-wrap:nowrap">
-            <${Avatar} name=${p.full_name} size="sm" />
+            <${Avatar} name=${p.full_name} path=${p.avatar_path} size="sm" />
             <div style="min-width:0"><strong class="small">${p.full_name}</strong><div class="xs muted">${p.role_title || "Exec"}${p.email ? html` · <a href=${"mailto:" + p.email}>${p.email}</a>` : null}</div></div>
           </li>`)}</ul></div></section>` : null}
       </div>

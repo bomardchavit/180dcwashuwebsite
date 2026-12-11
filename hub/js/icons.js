@@ -38,6 +38,8 @@ const P = {
   refresh: "M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6",
   sort: "M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4",
   flag: "M4 22V4M4 4h13l-2 4 2 4H4",
+  directory: "M5 3h13a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5zM5 3v18M12 11a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM8 17a4 4 0 0 1 8 0",
+  back: "M19 12H5M12 19l-7-7 7-7",
 };
 
 export function Icon({ name, label, size }) {

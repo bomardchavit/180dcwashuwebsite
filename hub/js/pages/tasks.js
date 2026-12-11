@@ -161,8 +161,8 @@ function TaskRow({ task, ctx, today, onOpen, onToggle }) {
       </div>
     </div>
     <div class="task__side">
-      ${co.length ? html`<span class="avatars" title=${"With " + co.map((p) => p.full_name).join(", ")}>${co.slice(0, 3).map((p) => html`<${Avatar} key=${p.id} name=${p.full_name} size="sm" />`)}</span>` : null}
-      ${owner ? html`<span title=${owner.full_name}><${Avatar} name=${owner.full_name} /></span>` : html`<span class="pill">No owner</span>`}
+      ${co.length ? html`<span class="avatars" title=${"With " + co.map((p) => p.full_name).join(", ")}>${co.slice(0, 3).map((p) => html`<${Avatar} key=${p.id} name=${p.full_name} path=${p.avatar_path} size="sm" />`)}</span>` : null}
+      ${owner ? html`<span title=${owner.full_name}><${Avatar} name=${owner.full_name} path=${owner.avatar_path} /></span>` : html`<span class="pill">No owner</span>`}
       <span class="sr-only">Owner: ${owner ? owner.full_name : "none"}</span>
     </div>
   </li>`;
@@ -211,7 +211,7 @@ function OwnerView({ tasks, owners, ctx, today, onOpen, onToggle }) {
       const open = list.filter((t) => t.status !== "done");
       const late = open.filter((t) => t.due_on && t.due_on < today).length;
       return html`<section key=${person.id} class="card owner-block" aria-labelledby=${"ob-" + person.id}>
-        <div class="owner-block__head"><${Avatar} name=${person.full_name} />
+        <div class="owner-block__head"><${Avatar} name=${person.full_name} path=${person.avatar_path} />
           <div><h3 id=${"ob-" + person.id}>${person.full_name}${person.id === ctx.me.id ? " (you)" : ""}</h3><span class="muted">${person.role_title || ""}</span></div>
           <span class="spacer"></span>
           <span class="muted small">${open.length} open</span>
@@ -245,7 +245,7 @@ function BoardView({ tasks, ctx, today, onOpen, onMove, showDone }) {
             onClick=${() => onOpen(t)}>
             <div class="bcard__title">${t.title}</div>
             <div class="bcard__meta">
-              ${owner ? html`<${Avatar} name=${owner.full_name} size="sm" />` : null}
+              ${owner ? html`<${Avatar} name=${owner.full_name} path=${owner.avatar_path} size="sm" />` : null}
               ${t.status !== "done" ? html`<span class=${"xs " + (due.tone ? `task__due--${due.tone}` : "muted")}>${due.text}</span>` : null}
               <span class="pill">${t.category}</span>
             </div>

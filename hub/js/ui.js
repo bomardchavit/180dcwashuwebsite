@@ -2,6 +2,7 @@
 import { html, useEffect, useRef, useState } from "../vendor/preact-htm.module.js";
 import { Icon } from "./icons.js";
 import { initials } from "./util.js";
+import { useAvatarUrl } from "./avatars.js";
 
 // ---------- Toasts ----------
 let toastListeners = new Set();
@@ -125,13 +126,20 @@ export function ConfirmHost() {
 }
 
 // ---------- Small pieces ----------
-export function Avatar({ name, size, dark }) {
-  return html`<span class=${"avatar" + (size === "sm" ? " avatar--sm" : "") + (dark ? " avatar--dark" : "")} title=${name || ""} aria-hidden="true">${initials(name || "")}</span>`;
+// Initials until a photo path is given and its signed link loads; a photo that fails to load falls back too.
+export function Avatar({ name, path, size, dark }) {
+  const url = useAvatarUrl(path || null);
+  const [broken, setBroken] = useState(false);
+  useEffect(() => { setBroken(false); }, [url]);
+  const cls = "avatar" + (size ? " avatar--" + size : "") + (dark ? " avatar--dark" : "") + (url && !broken ? " avatar--photo" : "");
+  return html`<span class=${cls} title=${name || ""} aria-hidden="true">${url && !broken
+    ? html`<img src=${url} alt="" loading="lazy" decoding="async" onError=${() => setBroken(true)} />`
+    : initials(name || "")}</span>`;
 }
 
 export function PersonChip({ person, fallback = "Unassigned" }) {
   if (!person) return html`<span class="muted">${fallback}</span>`;
-  return html`<span class="row" style="gap:6px;flex-wrap:nowrap"><${Avatar} name=${person.full_name} size="sm" /><span>${person.full_name}</span></span>`;
+  return html`<span class="row" style="gap:6px;flex-wrap:nowrap"><${Avatar} name=${person.full_name} path=${person.avatar_path} size="sm" /><span>${person.full_name}</span></span>`;
 }
 
 export function Empty({ title, children, action }) {

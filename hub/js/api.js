@@ -85,7 +85,7 @@ export async function adminCall(action, payload = {}, { anonymous = false } = {}
 // ---------------- Shared lookups ----------------
 export async function loadBoot() {
   const [people, terms, settings] = await Promise.all([
-    from("people").select("id, full_name, email, role_title, access, active, auth_user_id, member_id").order("full_name"),
+    from("people").select("id, full_name, email, role_title, access, active, auth_user_id, member_id, avatar_path, sees_alumni").order("full_name"),
     from("terms").select("*").order("starts_on", { ascending: false }),
     from("settings").select("*").eq("id", 1).maybeSingle(),
   ]);
@@ -270,6 +270,48 @@ export async function setAccess(personIds, access) {
   return must(await from("people").update({ access }).in("id", personIds).select("id"));
 }
 
+// ---------------- Profiles and the directory ----------------
+// Every active account's profile. Emails come back only for execs (and your own).
+export async function directory() {
+  return must(await sb().rpc("hub_directory"));
+}
+// Saves the caller's own profile. Only the keys given change; "" clears a field.
+export async function updateMyProfile(patch) {
+  return must(await sb().rpc("hub_update_my_profile", { p: patch }));
+}
+// Photos live in the private "avatars" bucket: people/<person id>/ or alumni/<alumni id>/. Each upload gets a
+// new name, so a cached link never shows an old photo.
+export async function uploadAvatar(kind, id, blob) {
+  const ext = blob.type === "image/webp" ? "webp" : blob.type === "image/png" ? "png" : "jpg";
+  const path = `${kind}/${id}/${Date.now()}.${ext}`;
+  must(await sb().storage.from("avatars").upload(path, blob, { contentType: blob.type, upsert: false }));
+  return path;
+}
+export async function removeAvatarFile(path) {
+  if (!path) return;
+  must(await sb().storage.from("avatars").remove([path]));
+}
+
+// ---------------- Alumni ----------------
+export async function listAlumni() {
+  return must(await from("alumni").select("*").order("class_year", { ascending: false, nullsFirst: false }).order("full_name"));
+}
+export async function saveAlumnus(row) {
+  const { id, created_at, updated_at, created_by, ...rest } = row;
+  if (id) return must(await from("alumni").update(rest).eq("id", id).select().single());
+  return must(await from("alumni").insert(rest).select().single());
+}
+export async function deleteAlumnus(id) {
+  must(await from("alumni").delete().eq("id", id));
+}
+export async function importAlumni(rows) {
+  if (!rows.length) return [];
+  return must(await from("alumni").insert(rows).select("id"));
+}
+export async function setSeesAlumni(personId, on) {
+  return must(await from("people").update({ sees_alumni: on }).eq("id", personId).select("id, sees_alumni").single());
+}
+
 // ---------------- What members see ----------------
 // The term's events and milestones for the caller's account type. Execs can preview another type.
 export async function timeline(termId, as = null) {
@@ -289,12 +331,13 @@ const BACKUP_TABLES = {
   settings: ["id"], terms: ["id"], people: ["id"], members: ["id"], tasks: ["id"], projects: ["id"],
   project_members: ["project_id", "member_id"], project_checkins: ["id"], rubric_criteria: ["id"],
   project_scores: ["project_id", "criterion_id"], events: ["id"], attendance: ["event_id", "member_id"],
+  alumni: ["id"],
 };
 const PAGE = 1000;
 export async function exportAll() {
   const out = {
     exported_at: new Date().toISOString(),
-    note: "Database rows only. Uploaded deck files are not included: download them from each project's Final deck card.",
+    note: "Database rows only. Uploaded deck files and profile photos are not included: download decks from each project's Final deck card.",
   };
   for (const [t, keys] of Object.entries(BACKUP_TABLES)) {
     const rows = [];

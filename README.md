@@ -60,7 +60,11 @@ A private web app for 180DC members, project leads and the exec board at **https
 - **Tasks**: the semester plan, week by week, as tasks with owners and due dates (week, owner and board views).
 - **Turnout**: GBM attendance per member, excused absences used out of 2, the turnout trend against last term, and a CSV export for WUGO. Members check themselves in at **/hub/checkin/** with the code shown on screen.
 
-Everyone also gets a **Timeline**: the term's GBMs, events and key dates, filtered by account type. Each event has a "Who sees it on the timeline" setting (Everyone, the default, New members or Project leads). Each task has "Show on the timeline": No (the default, board only) or Yes for everyone, new members or PLs; a task needs a due date to show. Members see their own attendance and their project on Home.
+Everyone also gets a **Timeline**: the term's GBMs, events and key dates, filtered by account type. Each event has a "Who sees it on the timeline" setting (Everyone, the default, New members or Project leads). Each task has "Show on the timeline": No (the default, board only) or Yes for everyone, new members or PLs; a task needs a due date to show. Members see their own attendance and their project on Home. At the top of the Timeline, a **Term at a glance** chart puts every GBM, presentation, event and milestone on one line per kind across the term; pick a dot to jump to it in the list.
+
+Everyone also has a **profile** and the **Directory**. Under Account, each person adds a photo (cropped to a square and shrunk in the browser before upload), pronouns, a headline, major, class year, hometown, LinkedIn, a short bio, interests and a banner color. The Directory lists everyone with an active hub account; emails show only to the board (and to you on your own profile).
+
+The **Alumni** tab in the Directory is a shared list of past members: their roles at 180 DC and where they are now (job, company, city, LinkedIn, email). Only the president and the people the president ticks under People → Hub access (**Can see and edit the alumni list**, meant for the senior advisors) can open it, and they keep it up to date together. Rows marked **Draft** (the first list, pulled from old Drive rosters, and anything added by CSV import) still need someone to check them. CSV import matches people by email, then name, and uses at most one row per person, so importing the same file twice changes nothing. Someone needs a hub account before they can be ticked.
 
 ### How it's built
 
@@ -74,7 +78,7 @@ Everyone also gets a **Timeline**: the term's GBMs, events and key dates, filter
 - **President (admin)**: everything, including People → Hub access, Settings and terms, and deleting projects.
 - **Exec**: projects, tasks, turnout and the member roster; can't manage access or settings, or delete projects.
 - **Project lead**: sees only the projects they lead, where they post weekly check-ins, update the SOW status and upload the deck. Tasks are read only, and Turnout and People are hidden. Sees the timeline with PL items.
-- **Member**: Home (their GBM attendance and excused absences, their project with its PL and teammates' names, and the board's contacts) and the Timeline. Can't see the task board, the roster, anyone else's attendance, other projects or check-in codes.
+- **Member**: Home (their GBM attendance and excused absences, their project with its PL and teammates' names, and the board's contacts), the Timeline and the Directory. Can't see the task board, the roster, anyone else's attendance, other projects or check-in codes.
 - **New member**: the same as a member, plus new-member items (welcome, training, socials) on the timeline and a Getting started card on Home.
 
 To add a board member or PL: People → Hub access → Add person, then **Sign-in link**, and send the link to them yourself. Each link works once and lasts 7 days; on first use they set a password. A new link cancels the old one, so it's also how to reset a forgotten password. When someone leaves the board, edit them and untick **Active**: they lose access right away.
@@ -130,7 +134,7 @@ Supabase's built-in email only reaches the Supabase team, so the hub needs its o
 
 ### Looking after it
 
-- **Backups**: the free plan has none. At the end of each term, download People → Settings → Download backup (JSON) and keep it in the 180DC Drive. The backup holds every record but not uploaded deck files, so keep each final deck in the Drive too.
+- **Backups**: the free plan has none. At the end of each term, download People → Settings → Download backup (JSON) and keep it in the 180DC Drive. The backup holds every record, including the alumni list, but not uploaded files (final decks and profile photos), so keep each final deck in the Drive too.
 - **If the hub says it can't load**: the database may have been paused (this happens after 7 idle days if both keep-alives stop). Open the project in the Supabase dashboard and press **Restore**; it comes back in a few minutes with all its data. A paused project can be restored for 90 days.
 - **Handing over**: the Supabase project and the Vercel project should belong to a club account, not one student. In Supabase, transfer the project to the new owner's organization (Project settings → General → Transfer project); in Vercel, transfer the project to the club's team. Then make the incoming president an admin in People → Hub access.
 - **Database changes**: add a new file in `supabase/migrations/`, run the tests locally, then apply it to the live project with `npx supabase@2 db push`.
