@@ -189,8 +189,8 @@ export function EventPage({ id }) {
   const [search, setSearch] = useState("");
   const [busy, run] = useBusy();
   const { data, error, reload, setData } = useData(async () => {
-    const [event, members, att] = await Promise.all([api.getEvent(id), api.listMembers(), api.listAttendance(id)]);
-    return { event, allMembers: members, att };
+    const [event, members, att, advisors] = await Promise.all([api.getEvent(id), api.listMembers(), api.listAttendance(id), api.advisorMemberIds()]);
+    return { event, allMembers: members, att, advisors };
   }, [id]);
   useTitle(data && data.event ? data.event.title : "Event");
 
@@ -200,12 +200,22 @@ export function EventPage({ id }) {
   if (!e) return html`<${Empty} title="Event not found" action=${html`<a class="btn btn--ghost" href="#/turnout">Back to turnout</a>`}>It may have been deleted.<//>`;
 
   const byMember = Object.fromEntries(data.att.map((a) => [a.member_id, a]));
-  // Who belongs on this event's roster: active members who had joined by the event date, plus anyone
-  // already marked for it (a mark means they were a member then, even if they've since left).
+  // Who's listed: active members who had joined by the event date, plus anyone already marked for it (a mark
+  // means they were a member then, even if they've since left). Senior advisors are listed so they can be marked
+  // present, but they only count on the roster when they came; their other marks are ignored.
   const eventDay = tsDayISO(e.starts_at);
-  const roster = data.allMembers.filter((m) => byMember[m.id] || (m.status === "active" && (!m.joined_on || m.joined_on <= eventDay)));
+  const isAdv = (memberId) => data.advisors.has(memberId);
+  const counted = (a) => !isAdv(a.member_id) || a.status === "present";
+  const listed = data.allMembers.filter((m) => byMember[m.id] || (m.status === "active" && (!m.joined_on || m.joined_on <= eventDay)));
+  const roster = listed.filter((m) => !isAdv(m.id) || (byMember[m.id] && byMember[m.id].status === "present"));
+  const advisorsListed = listed.length - roster.length;
   const counts = { present: 0, excused: 0, absent: 0 };
-  for (const a of data.att) counts[a.status]++;
+  for (const a of data.att) if (counted(a)) counts[a.status]++;
+  // The frozen roster size counts everyone; take out the advisors who were on the roster then and didn't come,
+  // whatever their roster status is now (the same rule as the Turnout page).
+  const advisorsOut = data.allMembers.filter((m) => isAdv(m.id) && !(byMember[m.id] && byMember[m.id].status === "present")
+    && (byMember[m.id] || !m.joined_on || m.joined_on <= eventDay)).length;
+  const rosterSize = e.roster_size == null ? null : Math.max(0, e.roster_size - advisorsOut);
   const unmarked = roster.filter((m) => !byMember[m.id]);
   const selfRows = data.att.filter((a) => a.source === "self");
   const historical = e.historical_headcount != null;
@@ -264,7 +274,7 @@ export function EventPage({ id }) {
     if (ok) navigate("/turnout");
   };
 
-  const shown = roster.filter((m) => !search || m.full_name.toLowerCase().includes(search.toLowerCase()) || (m.email || "").includes(search.toLowerCase()));
+  const shown = listed.filter((m) => !search || m.full_name.toLowerCase().includes(search.toLowerCase()) || (m.email || "").includes(search.toLowerCase()));
 
   return html`<div>
     <a href="#/turnout" class="row small" style="gap:4px;margin-bottom:10px;text-decoration:none"><${Icon} name="arrowLeft" size=${14} />Turnout</a>
@@ -280,7 +290,7 @@ export function EventPage({ id }) {
     </div>
 
     ${historical ? html`<div style="margin-bottom:16px"><${Banner} tone="info">Headcount only: ${e.historical_headcount}${e.roster_size ? ` of ${e.roster_size}` : ""} attended. This event was entered without per-person records.${e.note ? ` ${e.note}` : ""}<//></div>` : null}
-    ${e.attendance_taken && !historical ? html`<div style="margin-bottom:16px"><${Banner} tone="good">Attendance is finished${e.roster_size ? ` (${counts.present} of ${e.roster_size} present)` : ""}. You can still change marks; reopen to treat unmarked members as not yet marked.<//></div>` : null}
+    ${e.attendance_taken && !historical ? html`<div style="margin-bottom:16px"><${Banner} tone="good">Attendance is finished${rosterSize ? ` (${counts.present} of ${rosterSize} present)` : ""}. You can still change marks; reopen to treat unmarked members as not yet marked.<//></div>` : null}
 
     <div class="grid grid--4" style="margin-bottom:16px">
       <div class="card stat"><div class="stat__label">Present</div><div class="stat__value num" style="color:var(--good)"><${CountUp} value=${counts.present} /></div><div class="stat__sub">${roster.length ? pct(counts.present, roster.length) + "% of the roster" : ""}</div></div>
@@ -291,7 +301,7 @@ export function EventPage({ id }) {
 
     <div class="pdetail">
       <section class="card" aria-labelledby="ev-roster">
-        <div class="card__head"><h2 id="ev-roster">Roster</h2><span class="small muted">${roster.length} member${roster.length === 1 ? "" : "s"}</span></div>
+        <div class="card__head"><h2 id="ev-roster">Roster</h2><span class="small muted">${roster.length} member${roster.length === 1 ? "" : "s"}${advisorsListed ? `, plus ${advisorsListed} senior advisor${advisorsListed === 1 ? " who only counts" : "s who only count"} if they come` : ""}</span></div>
         <div class="card__body">
           ${selfRows.length ? html`<div style="margin-bottom:12px"><${Banner} tone="info">${selfRows.length} member${selfRows.length === 1 ? "" : "s"} checked in with the room code (marked "Self" below). Check them against the room before WUGO.
             <div style="margin-top:8px"><button class="btn btn--sm btn--ghost" type="button" disabled=${busy} onClick=${confirmSelf}><${Icon} name="check" />Confirm all self check-ins</button></div><//></div>` : null}
@@ -302,13 +312,13 @@ export function EventPage({ id }) {
             ${unmarked.length && !e.attendance_taken ? html`<button class="btn btn--quiet btn--sm" type="button" disabled=${busy} onClick=${() => markRest("present")}>Rest present</button>
               ${e.checkin_open ? null : html`<button class="btn btn--quiet btn--sm" type="button" disabled=${busy} onClick=${() => markRest("absent")}>Rest absent</button>`}` : null}
           </div>
-          ${!roster.length ? html`<${Empty} title="No members on the roster" action=${html`<a class="btn btn--ghost" href="#/people?tab=members">Add members</a>`}>Add the roster before taking attendance.<//>`
+          ${!listed.length ? html`<${Empty} title="No members on the roster" action=${html`<a class="btn btn--ghost" href="#/people?tab=members">Add members</a>`}>Add the roster before taking attendance.<//>`
             : html`<table class="att-grid"><tbody>
               ${shown.map((m) => {
                 const a = byMember[m.id];
                 return html`<tr key=${m.id}>
-                  <td><strong class="small">${m.full_name}</strong>${m.status !== "active" ? html` <span class="pill">Inactive</span>` : null}${a && a.source === "self" ? html` <span class="pill pill--info">Self</span>` : null}
-                    ${!a && e.attendance_taken ? html` <span class="pill">Counted absent</span>` : null}
+                  <td><strong class="small">${m.full_name}</strong>${m.status !== "active" ? html` <span class="pill">Inactive</span>` : null}${isAdv(m.id) ? html` <span class="pill pill--green">Senior advisor</span>` : null}${a && a.source === "self" ? html` <span class="pill pill--info">Self</span>` : null}
+                    ${!a && e.attendance_taken && !isAdv(m.id) ? html` <span class="pill">Counted absent</span>` : null}
                     <div class="xs muted">${m.email || ""}</div></td>
                   <td style="text-align:right"><div class="att-toggle" role="group" aria-label=${`Attendance for ${m.full_name}`}>
                     ${ATT_STATUS.map((s) => html`<button key=${s.value} type="button" class=${s.cls} aria-pressed=${String(!!a && a.status === s.value)} onClick=${() => mark(m, s.value)}
@@ -332,7 +342,7 @@ export function EventPage({ id }) {
     </div>
 
     ${editing ? html`<${EventDrawer} event=${e} onClose=${() => setEditing(false)} onSaved=${(ev) => { setEditing(false); setEvent(ev); }} />` : null}
-    ${pasting ? html`<${PasteModal} members=${roster} onClose=${() => setPasting(false)}
+    ${pasting ? html`<${PasteModal} members=${listed} onClose=${() => setPasting(false)}
       onApply=${async (ids) => {
         const saved = await run(() => api.setAttendance(e.id, ids.map((member_id) => ({ member_id, status: "present" }))), `Marked ${ids.length} present.`);
         if (saved) { mergeAtt(saved); setPasting(false); }

@@ -222,7 +222,7 @@ function PersonDrawer({ person, onClose, onSaved }) {
       <div class="field"><label for="pp-email">WashU email</label><input class="input" id="pp-email" type="email" value=${f.email} onInput=${set("email")} readonly=${isMemberAcct} />
         ${isMemberAcct ? html`<span class="hint">Change a member's name or email on the Member roster; their account follows.</span>` : null}</div>
       <div class="field"><label for="pp-role">Role</label><input class="input" id="pp-role" placeholder=${isMemberAcct ? "" : "VP of Projects"} value=${f.role_title} onInput=${set("role_title")} maxlength="80" aria-describedby=${isMemberAcct ? "pp-role-hint" : null} />
-        ${isMemberAcct ? html`<span class="hint" id="pp-role-hint">Leave empty for most members. Senior Advisor lists them with the senior advisors in the Directory, tagged as alumni.</span>` : null}</div>
+        ${isMemberAcct ? html`<span class="hint" id="pp-role-hint">Leave empty for most members. Senior Advisor lists them with the senior advisors in the Directory, tagged as alumni, and leaves them out of GBM attendance.</span>` : null}</div>
       <div class="field"><label for="pp-access">Hub access</label>
         <select class="select" id="pp-access" value=${f.access} onChange=${set("access")}>
           <option value="">No sign-in</option>

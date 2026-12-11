@@ -6,7 +6,7 @@ import { Loading, Banner, Avatar, Health, Empty } from "../ui.js";
 import { Icon } from "../icons.js";
 import { Sparkline } from "../charts.js";
 import { CountUp } from "../motion.js";
-import { CHECKIN_STAGES, STAGE_LABEL } from "../domain.js";
+import { CHECKIN_STAGES, STAGE_LABEL, isAdvisor } from "../domain.js";
 import { todayISO, weekStart, addDays, relDue, fmtLong, fmtTs, fmtShort, fmtTime, daysBetween, firstName, pct, tsDayISO, TZ } from "../util.js";
 
 function greeting() {
@@ -179,11 +179,13 @@ function MemberHome() {
   const current = data.projects.filter((p) => ctx.term && p.term_id === ctx.term.id);
   const earlier = data.projects.filter((p) => !current.includes(p));
   const board = ctx.people.filter((p) => p.active && (p.access === "admin" || p.access === "exec"));
+  // Senior advisors aren't expected at GBMs, so they get no attendance record or "attendance counts" labels.
+  const advisor = isAdvisor(ctx.me);
 
   const line = (r) => html`<li key=${r.item_type + r.id} class="row" style="flex-wrap:nowrap;align-items:flex-start">
     <${Icon} name=${r.item_type === "event" ? "calendar" : "flag"} size=${18} />
     <div style="min-width:0"><strong class="small">${r.title}</strong>
-      <div class="xs muted">${fmtShort(r.day)}${r.item_type === "event" ? `, ${fmtTime(r.starts_at)}${r.location ? ` · ${r.location}` : ""}` : ` · ${r.kind}`}${r.item_type === "event" && r.counts ? " · attendance counts" : ""}</div></div>
+      <div class="xs muted">${fmtShort(r.day)}${r.item_type === "event" ? `, ${fmtTime(r.starts_at)}${r.location ? ` · ${r.location}` : ""}` : ` · ${r.kind}`}${r.item_type === "event" && r.counts && !advisor ? " · attendance counts" : ""}</div></div>
   </li>`;
 
   return html`<div>
@@ -201,7 +203,7 @@ function MemberHome() {
       <div class="card stat"><div class="stat__label">Unexcused absences</div>
         <div class="stat__value num" style=${att.unexcused ? "color:var(--bad)" : ""}><${CountUp} value=${att.unexcused} /></div>
         <div class="stat__sub">${att.unexcused ? "Tell an exec before a GBM you'll miss" : "None so far"}</div></div>
-    </div>` : html`<div style="margin-bottom:16px"><${Banner} tone="info">Your attendance shows here once you're on this term's roster.<//></div>`}
+    </div>` : advisor ? null : html`<div style="margin-bottom:16px"><${Banner} tone="info">Your attendance shows here once you're on this term's roster.<//></div>`}
 
     <div class="grid grid--home">
       <div class="stack">

@@ -7,7 +7,7 @@ import * as api from "../api.js";
 import { useApp, useData, setQuery, useTitle } from "../state.js";
 import { Empty, Loading, Banner, Seg } from "../ui.js";
 import { Icon } from "../icons.js";
-import { EVENT_KIND_LABEL, AUDIENCE_LABEL, ATT_LABEL } from "../domain.js";
+import { EVENT_KIND_LABEL, AUDIENCE_LABEL, ATT_LABEL, isAdvisor } from "../domain.js";
 import { todayISO, weekStart, addDays, daysBetween, fmtRange, fmtShort, fmtTime, parseDay, groupBy } from "../util.js";
 
 const PREVIEW = [
@@ -81,7 +81,7 @@ export function TimelinePage({ route }) {
     </div>
     ${ctx.isExec ? html`<div class="filters"><span class="small muted" style="font-weight:600">Preview as</span>
       <${Seg} label="Preview the timeline as" value=${as} options=${PREVIEW} onChange=${(v) => setQuery({ as: v || null })} /></div>` : null}
-    ${data && data.length && term ? html`<${Glance} items=${data} term=${term} today=${today} isCurrent=${isCurrent} onPick=${pick} />` : null}
+    ${data && data.length && term ? html`<${Glance} items=${data} term=${term} today=${today} isCurrent=${isCurrent} onPick=${pick} advisor=${isAdvisor(ctx.me)} />` : null}
     ${error && !data ? html`<${Banner} tone="bad">Couldn't load the timeline. <button class="btn btn--sm btn--ghost" type="button" onClick=${reload}>Try again</button><//>`
       : !data ? html`<${Loading} label="Loading the timeline" />`
       : !weeks.length ? html`<${Empty} title="Nothing on the timeline yet">${ctx.isExec ? "Events show here automatically. To add a task, open it on the Tasks page and choose who sees it on the timeline." : "The board hasn't added dates for this term yet. Check back soon."}<//>`
@@ -115,14 +115,14 @@ function Item({ r, ctx, today, focused }) {
     </div>
     <div class="task__side tl-side">
       ${r.my_status ? html`<span class=${"pill pill--" + STATUS_TONE[r.my_status]}>You: ${ATT_LABEL[r.my_status]}</span>`
-        : isEvent && r.counts && !passed ? html`<span class="pill pill--green">Attendance counts</span>` : null}
+        : isEvent && r.counts && !passed && !isAdvisor(ctx.me) ? html`<span class="pill pill--green">Attendance counts</span>` : null}
       ${ctx.isExec && r.audience !== "everyone" ? html`<span class=${"pill" + (r.audience === "board" ? " pill--dark" : " pill--info")}>${AUDIENCE_LABEL[r.audience]}</span>` : null}
     </div>
   </li>`;
 }
 
 // Stat tiles and the swimlane chart above the week list.
-function Glance({ items, term, today, isCurrent, onPick }) {
+function Glance({ items, term, today, isCurrent, onPick, advisor }) {
   // Counted down to the term's end: the term row starts before classes do, so "week X of Y" would mislead.
   const left = daysBetween(today, term.ends_on);
   const weekLabel = today < term.starts_on ? `Starts ${fmtShort(term.starts_on)}`
@@ -130,7 +130,8 @@ function Glance({ items, term, today, isCurrent, onPick }) {
     : left === 0 ? "Last day" : left < 14 ? `${left} day${left === 1 ? "" : "s"} left` : `${Math.round(left / 7)} weeks left`;
   const weekSub = today < term.starts_on ? `Runs to ${fmtShort(term.ends_on)}` : today > term.ends_on ? `Ended ${fmtShort(term.ends_on)}` : `Ends ${fmtShort(term.ends_on)}`;
   const nextGbm = items.filter((r) => r.item_type === "event" && r.kind === "gbm" && r.day >= today).sort((a, b) => (a.day < b.day ? -1 : 1))[0];
-  const marked = items.filter((r) => r.item_type === "event" && r.my_status);
+  // Senior advisors aren't expected at GBMs, so they get the "next two weeks" tile instead of an attendance count.
+  const marked = advisor ? [] : items.filter((r) => r.item_type === "event" && r.my_status);
   const present = marked.filter((r) => r.my_status === "present").length;
   const soon = items.filter((r) => r.day >= today && r.day <= addDays(today, 13)).length;
   const pctDone = today < term.starts_on ? 0 : today > term.ends_on ? 100 : Math.round((daysBetween(term.starts_on, today) / Math.max(1, daysBetween(term.starts_on, term.ends_on))) * 100);

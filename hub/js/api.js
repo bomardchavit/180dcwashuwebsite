@@ -227,6 +227,10 @@ export async function eventTurnout() {
 export async function memberAttendance() {
   return must(await from("member_attendance").select("*").order("full_name"));
 }
+// Roster ids of the senior advisors: they're listed at events but never expected.
+export async function advisorMemberIds() {
+  return new Set(must(await sb().rpc("hub_advisor_member_ids")) || []);
+}
 export async function listAttendance(eventId) {
   return must(await from("attendance").select("*").eq("event_id", eventId));
 }

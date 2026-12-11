@@ -36,7 +36,7 @@ function roleIntro(ctx) {
 
 function tourFor(ctx) {
   const out = [];
-  out.push({ href: "/", icon: "home", title: "Home", text: ctx.isMember ? "Your GBM attendance, your project and what's coming up." : "Your tasks this week, live projects and the latest turnout at a glance." });
+  out.push({ href: "/", icon: "home", title: "Home", text: ctx.isMember ? (isAdvisor(ctx.me) ? "Your project and what's coming up." : "Your GBM attendance, your project and what's coming up.") : "Your tasks this week, live projects and the latest turnout at a glance." });
   out.push({ href: "/timeline", icon: "calendar", title: "Timeline", text: "Every GBM, deadline and social this semester on one chart." });
   if (ctx.isMember) out.push({ href: "/timeline", icon: "qr", title: "GBM check-in", text: "At each GBM, open the check-in page and enter the code shown on screen." });
   if (ctx.isStaff) out.push({ href: "/tasks", icon: "tasks", title: "Tasks", text: ctx.isExec ? "The board's semester to-do list. Your overdue tasks show as a red count in the menu." : "The board's semester to-do list, so you know what's coming." });

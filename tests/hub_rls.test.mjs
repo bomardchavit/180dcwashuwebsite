@@ -533,6 +533,77 @@ await test("headcount-only and non-counting events never show a member as absent
   assert.equal(rows.find((r) => r.id === real.id).my_status, "absent");
   await admin.from("events").delete().in("id", [hist.id, social.id, real.id]);
 });
+
+// ---------- Senior advisors and attendance ----------
+// A member account with the role "Senior Advisor" is never expected at a GBM; a present mark still counts them.
+const vm = ok(await admin.from("members").insert({ full_name: `Vi ${tag}`, email: `vi.${tag}@hub.test`, joined_on: "2020-01-01" }).select().single());
+const V = await makeMemberUser(vm, "member");
+ok(await admin.from("people").update({ role_title: "Senior Advisor" }).eq("id", V.person.id));
+const yesterday = new Date(Date.now() - 864e5).toISOString();
+const advEv = ok(await admin.from("events").insert({ term_id: term, title: `Adv ${tag}`, starts_at: yesterday, counts: true }).select().single());
+const frozen = async (id) => ok(await admin.from("events").select("roster_size").eq("id", id).single()).roster_size;
+const turnoutRow = async (id) => ok(await E.client.from("event_turnout").select("*").eq("id", id).single());
+await test("the SQL advisor rule matches the hub's (Senior or Sr. Advisor/Adviser, never a board account)", async () => {
+  for (const [access, role, want] of [["member", "Senior Advisor", true], ["member", "Sr. Adviser", true], ["new_member", "senior advisor (alumni)", true],
+    ["exec", "Senior Advisor", false], ["pl", "Senior Advisor", false], ["member", "Advisor", false], ["member", "Senior Advisors' lead", false], [null, "Senior Advisor", true]]) {
+    assert.equal(ok(await E.client.rpc("hub_is_advisor", { p_access: access, p_role: role })), want, `${access} / ${role}`);
+  }
+});
+await test("anon can't list the senior advisors", async () => {
+  const r = await anon.rpc("hub_advisor_member_ids");
+  assert.ok(r.error || r.data.length === 0);
+});
+await test("a senior advisor has no attendance record; other members still do", async () => {
+  const ids = ok(await E.client.from("member_attendance").select("member_id")).map((r) => r.member_id);
+  assert.ok(!ids.includes(vm.id), "advisor is on the attendance list");
+  assert.ok(ids.includes(M.member.id), "member missing from the attendance list");
+  assert.equal(ok(await V.client.rpc("hub_my_attendance")), null);
+  assert.equal(ok(await M.client.rpc("hub_my_attendance")).member_id, M.member.id);
+});
+await test("an absent senior advisor isn't in an event's roster size, and changing the role later updates it", async () => {
+  ok(await admin.from("attendance").insert({ event_id: advEv.id, member_id: vm.id, status: "absent" }));
+  ok(await E.client.from("events").update({ attendance_taken: true }).eq("id", advEv.id));
+  // Other advisors may exist in the database, so compare sizes with and without this one's role.
+  const withRole = (await turnoutRow(advEv.id)).roster_size;
+  ok(await admin.from("people").update({ role_title: null }).eq("id", V.person.id));
+  assert.equal((await turnoutRow(advEv.id)).roster_size, withRole + 1, "without the role they're expected again");
+  ok(await admin.from("people").update({ role_title: "Senior Advisor" }).eq("id", V.person.id));
+  assert.equal((await turnoutRow(advEv.id)).roster_size, withRole);
+  assert.ok(withRole < await frozen(advEv.id), "absent advisor still expected");
+  // Unmarked and active counts the same as absent.
+  ok(await admin.from("attendance").delete().eq("event_id", advEv.id).eq("member_id", vm.id));
+  assert.equal((await turnoutRow(advEv.id)).roster_size, withRole, "unmarked advisor still expected");
+  ok(await admin.from("attendance").insert({ event_id: advEv.id, member_id: vm.id, status: "absent" }));
+});
+await test("marking a senior advisor present after attendance is finished counts them, and taking it back doesn't", async () => {
+  const base = await frozen(advEv.id);
+  const before = await turnoutRow(advEv.id);
+  ok(await E.client.from("attendance").update({ status: "present" }).eq("event_id", advEv.id).eq("member_id", vm.id));
+  const now = await turnoutRow(advEv.id);
+  assert.equal(now.roster_size, before.roster_size + 1);
+  assert.equal(now.present_count, before.present_count + 1);
+  assert.equal(await frozen(advEv.id), base, "the frozen size doesn't move");
+  ok(await E.client.from("attendance").update({ status: "excused" }).eq("event_id", advEv.id).eq("member_id", vm.id));
+  const exc = await turnoutRow(advEv.id);
+  assert.equal(exc.roster_size, before.roster_size);
+  assert.equal(exc.excused_count, before.excused_count, "an advisor's excused mark isn't counted");
+});
+await test("a senior advisor's timeline shows only present marks, never absences", async () => {
+  const row = async () => ok(await V.client.rpc("hub_timeline", { p_term: term })).find((r) => r.id === advEv.id);
+  assert.equal((await row()).my_status, null, "excused mark hidden");
+  ok(await admin.from("attendance").delete().eq("event_id", advEv.id).eq("member_id", vm.id));
+  assert.equal((await row()).my_status, null, "no implicit absent");
+  ok(await admin.from("attendance").insert({ event_id: advEv.id, member_id: vm.id, status: "present" }));
+  assert.equal((await row()).my_status, "present");
+  const mine = ok(await M.client.rpc("hub_timeline", { p_term: term })).find((r) => r.id === advEv.id);
+  assert.equal(mine.my_status, "absent", "a regular member is still charged");
+});
+await test("an unmarked senior advisor who later leaves the roster stays out of a finished event's count", async () => {
+  ok(await admin.from("attendance").delete().eq("event_id", advEv.id).eq("member_id", vm.id));
+  const before = (await turnoutRow(advEv.id)).roster_size;
+  ok(await admin.from("members").update({ status: "alumni" }).eq("id", vm.id));
+  assert.equal((await turnoutRow(advEv.id)).roster_size, before);
+});
 await test("re-saving a roster row doesn't switch a turned-off member account back on", async () => {
   ok(await A.client.from("people").update({ active: false }).eq("id", N.person.id));
   ok(await E.client.from("members").update({ status: "active", class_year: 2028 }).eq("id", N.member.id));
@@ -949,7 +1020,7 @@ await admin.from("members").delete().like("email", `%${tag}%`);
 await admin.from("tasks").delete().like("title", `%${tag}%`);
 const inv = ok(await admin.from("people").select("auth_user_id").eq("id", invitee.id).single());
 await admin.from("people").delete().like("full_name", `%${tag}%`);
-for (const u of [A, E, P, P2, S, X, M, N]) await admin.auth.admin.deleteUser(u.user.id);
+for (const u of [A, E, P, P2, S, X, M, N, V]) await admin.auth.admin.deleteUser(u.user.id);
 if (inv.auth_user_id) await admin.auth.admin.deleteUser(inv.auth_user_id);
 for (const id of resetUsers) await admin.auth.admin.deleteUser(id);
 
